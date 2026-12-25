@@ -1,0 +1,313 @@
+export type Song = { id: string; title: string; thumbnail?: string };
+export type Status = "waiting" | "performing" | "finished" | "skipped";
+export type Entry = {
+  id: string;
+  singer: string;
+  song: Song | null;
+  status: Status;
+  score: number | null;
+  legacyTitle?: string;
+};
+export type Round = {
+  id: string;
+  name: string;
+  completedAt: string;
+  entries: Entry[];
+  legacy?: boolean;
+};
+export type Session = {
+  version: 2;
+  roundName: string;
+  entries: Entry[];
+  history: Round[];
+  activeId: string | null;
+};
+export const STORAGE_KEY = "karaoke-star:v2";
+export const blankSession = (): Session => ({
+  version: 2,
+  roundName: "Rodada 1",
+  entries: [],
+  history: [],
+  activeId: null,
+});
+export const isVideoId = (id: unknown): id is string =>
+  typeof id === "string" && /^[\w-]{11}$/.test(id);
+
+export function videoIdFromInput(raw: string): string | null {
+  const input = raw.trim();
+  if (isVideoId(input)) return input;
+  try {
+    const url = new URL(input);
+    if (url.protocol !== "https:") return null;
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname.split("/").filter(Boolean);
+    const id =
+      host === "youtu.be"
+        ? path[0]
+        : ["youtube.com", "www.youtube.com", "m.youtube.com"].includes(host)
+          ? url.pathname === "/watch"
+            ? url.searchParams.get("v")
+            : ["embed", "shorts"].includes(path[0] ?? "")
+              ? path[1]
+              : null
+          : null;
+    return isVideoId(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+export function cleanName(raw: string) {
+  return raw.trim().slice(0, 80);
+}
+export function cleanTitle(raw: string) {
+  return raw.trim().slice(0, 180);
+}
+export function normalizeScore(value: unknown): number | null {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 100
+  )
+    return null;
+  return Math.round(value * 10) / 10;
+}
+export function addEntry(
+  session: Session,
+  singer: string,
+  song: Song | null,
+  id: string,
+) {
+  const name = cleanName(singer);
+  if (!name || !id || session.entries.some((e) => e.id === id)) return false;
+  if (song && (!isVideoId(song.id) || !cleanTitle(song.title))) return false;
+  session.entries.push({
+    id,
+    singer: name,
+    song: song ? { ...song, title: cleanTitle(song.title) } : null,
+    status: "waiting",
+    score: null,
+  });
+  return true;
+}
+export function beginEntry(session: Session, id: string) {
+  if (session.activeId) return false;
+  const entry = session.entries.find((e) => e.id === id);
+  if (!entry || entry.status !== "waiting" || !entry.song) return false;
+  entry.status = "performing";
+  session.activeId = id;
+  return true;
+}
+export function finishEntry(
+  session: Session,
+  score: number | null,
+  skip = false,
+) {
+  const entry = session.entries.find(
+    (e) => e.id === session.activeId && e.status === "performing",
+  );
+  if (!entry || (score !== null && normalizeScore(score) === null))
+    return false;
+  entry.status = skip ? "skipped" : "finished";
+  entry.score = skip ? null : normalizeScore(score);
+  session.activeId = null;
+  return true;
+}
+export function cancelEntry(session: Session) {
+  const entry = session.entries.find((e) => e.id === session.activeId);
+  if (!entry || entry.status !== "performing") return false;
+  entry.status = "waiting";
+  session.activeId = null;
+  return true;
+}
+export function moveEntry(session: Session, id: string, delta: -1 | 1) {
+  const waiting = session.entries.filter((e) => e.status === "waiting");
+  const index = waiting.findIndex((e) => e.id === id);
+  const other = waiting[index + delta];
+  if (index < 0 || !other) return false;
+  const a = session.entries.findIndex((e) => e.id === id);
+  const b = session.entries.findIndex((e) => e.id === other.id);
+  const item = session.entries[a]!;
+  session.entries[a] = session.entries[b]!;
+  session.entries[b] = item;
+  return true;
+}
+export function closeRound(session: Session, id: string, now: Date) {
+  if (
+    session.activeId ||
+    !session.entries.length ||
+    session.entries.some(
+      (e) => e.status === "waiting" || e.status === "performing",
+    )
+  )
+    return false;
+  if (session.history.some((r) => r.id === id)) return false;
+  session.history.unshift({
+    id,
+    name: session.roundName,
+    completedAt: now.toISOString(),
+    entries: session.entries.map((e) => ({
+      ...e,
+      song: e.song ? { ...e.song } : null,
+    })),
+  });
+  session.entries = [];
+  session.roundName =
+    "Rodada " + (session.history.filter((r) => !r.legacy).length + 1);
+  return true;
+}
+export function ranking(entries: Entry[]) {
+  return entries
+    .filter((e) => e.status === "finished" && e.score !== null)
+    .sort((a, b) => b.score! - a.score!);
+}
+function normalizeEntry(value: unknown): Entry | null {
+  if (!value || typeof value !== "object") return null;
+  const e = value as Partial<Entry>;
+  if (
+    typeof e.id !== "string" ||
+    !e.id ||
+    typeof e.singer !== "string" ||
+    !cleanName(e.singer)
+  )
+    return null;
+  const status = ["waiting", "performing", "finished", "skipped"].includes(
+    String(e.status),
+  )
+    ? e.status!
+    : "waiting";
+  const song =
+    e.song &&
+    isVideoId(e.song.id) &&
+    typeof e.song.title === "string" &&
+    cleanTitle(e.song.title)
+      ? {
+          id: e.song.id,
+          title: cleanTitle(e.song.title),
+          ...(typeof e.song.thumbnail === "string"
+            ? { thumbnail: e.song.thumbnail }
+            : {}),
+        }
+      : null;
+  return {
+    id: e.id,
+    singer: cleanName(e.singer),
+    song,
+    status,
+    score: status === "finished" ? normalizeScore(e.score) : null,
+    ...(typeof e.legacyTitle === "string"
+      ? { legacyTitle: cleanTitle(e.legacyTitle) }
+      : {}),
+  };
+}
+function normalizeEntries(values: unknown): Entry[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  return values
+    .map(normalizeEntry)
+    .filter((e): e is Entry => !!e && !seen.has(e.id) && !!seen.add(e.id));
+}
+export function restoreSession(raw: string | null): Session | null {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (
+      data?.version !== 2 ||
+      !Array.isArray(data.entries) ||
+      !Array.isArray(data.history)
+    )
+      return null;
+    const entries = normalizeEntries(data.entries).map((e) =>
+      e.status === "performing" ? { ...e, status: "waiting" as const } : e,
+    );
+    const history = data.history.flatMap((r: Partial<Round>) =>
+      typeof r?.id === "string" &&
+      typeof r.name === "string" &&
+      typeof r.completedAt === "string"
+        ? [
+            {
+              id: r.id,
+              name: cleanTitle(r.name),
+              completedAt: r.completedAt,
+              entries: normalizeEntries(r.entries),
+              legacy: r.legacy === true,
+            },
+          ]
+        : [],
+    );
+    return {
+      version: 2,
+      roundName:
+        typeof data.roundName === "string" && cleanTitle(data.roundName)
+          ? cleanTitle(data.roundName)
+          : "Rodada 1",
+      entries,
+      history,
+      activeId: null,
+    };
+  } catch {
+    return null;
+  }
+}
+export function migrateLegacy(
+  queueRaw: string | null,
+  historyRaw: string | null,
+): Session {
+  const state = blankSession();
+  const parse = (raw: string | null): unknown[] => {
+    try {
+      const data = JSON.parse(raw ?? "[]");
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    }
+  };
+  function migrate(
+    items: unknown[],
+    prefix: string,
+    historical: boolean,
+  ): Entry[] {
+    return items.flatMap((item, index) => {
+      if (!item || typeof item !== "object") return [];
+      const e = item as { name?: unknown; song?: unknown; status?: unknown };
+      if (typeof e.name !== "string" || !cleanName(e.name)) return [];
+      return [
+        {
+          id: prefix + index,
+          singer: cleanName(e.name),
+          song: null,
+          status: historical ? ("finished" as const) : ("waiting" as const),
+          score: null,
+          legacyTitle:
+            typeof e.song === "string" ? cleanTitle(e.song) : undefined,
+        },
+      ];
+    });
+  }
+  state.entries = migrate(
+    parse(queueRaw).filter(
+      (item) => (item as { status?: unknown })?.status !== "Finalizado",
+    ),
+    "legacy-queue-",
+    false,
+  );
+  state.history = parse(historyRaw).flatMap((r, i) => {
+    if (
+      !r ||
+      typeof r !== "object" ||
+      !Array.isArray((r as { rankings?: unknown }).rankings)
+    )
+      return [];
+    const data = r as { rankings: unknown[] };
+    return [
+      {
+        id: "legacy-round-" + i,
+        name: "Rodada anterior " + (i + 1),
+        completedAt: "",
+        entries: migrate(data.rankings, "legacy-" + i + "-", true),
+        legacy: true,
+      },
+    ];
+  });
+  return state;
+}
