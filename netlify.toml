@@ -11,6 +11,11 @@
   to = "/"
   status = 302
 
+[[redirects]]
+  from = "/tv"
+  to = "/index.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]

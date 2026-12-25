@@ -1,14 +1,14 @@
 {
   "name": "karaoke-star",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "test": "vitest run tests/session.test.ts tests/catalog.test.js tests/rooms.test.js tests/stage.test.ts tests/vocal.test.ts tests/arena.test.ts",
+    "test": "vitest run tests/session.test.ts tests/catalog.test.js tests/rooms.test.js tests/stage.test.ts tests/vocal.test.ts tests/arena.test.ts tests/remote-stage.test.js",
     "test:e2e": "playwright test",
     "validate": "npm run test && npm run build"
   },

@@ -9,7 +9,11 @@ import {
   Volume2,
 } from "lucide-vue-next";
 import type { PlayerState, PlayerCommand } from "../services/stage";
-const props = defineProps<{ state: PlayerState; connected: boolean }>();
+const props = defineProps<{
+  state: PlayerState;
+  connected: boolean;
+  tv?: boolean;
+}>();
 const emit = defineEmits<{
   command: [action: PlayerCommand["action"], value?: number];
   focus: [];
@@ -23,7 +27,15 @@ function fmt(n: number) {
   <div class="stage-player">
     <div class="remote-screen">
       <Monitor :size="44" :stroke-width="1.4" />
-      <h3>{{ connected ? "Vídeo no telão" : "Telão desconectado" }}</h3>
+      <h3>
+        {{
+          connected
+            ? tv
+              ? "Vídeo na TV"
+              : "Vídeo no telão"
+            : "Telão desconectado"
+        }}
+      </h3>
       <p>
         {{
           connected
@@ -33,7 +45,9 @@ function fmt(n: number) {
             : "Devolva a apresentação à fila e reabra o telão ou retorne ao modo local."
         }}
       </p>
-      <button class="secondary" @click="emit('focus')">Mostrar telão</button>
+      <button v-if="!tv" class="secondary" @click="emit('focus')">
+        Mostrar telão
+      </button>
       <p v-if="state.error" class="error" role="alert">
         {{ state.error }} Se necessário, clique em Reproduzir diretamente no
         telão.
