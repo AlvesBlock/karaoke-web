@@ -244,7 +244,11 @@ const format = (n: number | null) =>
         <div v-if="mode === 'competition'" class="arena-rule-fields">
           <label class="field"
             >Modalidade da competição<select v-model="source">
-              <option v-for="s in SCORE_SOURCES" :key="s" :value="s">
+              <option
+                v-for="s in SCORE_SOURCES.filter((s) => s !== 'interactive')"
+                :key="s"
+                :value="s"
+              >
                 {{ SOURCE_LABEL[s] }}
               </option>
             </select></label

@@ -41,7 +41,7 @@ function fixture() {
     c,
     call,
     create,
-    advance: () => (now += 13 * 3600000),
+    advance: (ms = 13 * 3600000) => (now += ms),
   };
 }
 describe("salas e pedidos", () => {
@@ -208,4 +208,82 @@ describe("votos do público", () => {
       (await g.call(g.b, "vote", { ballotId: g.ballotId, rating: 5 })).status,
     ).toBe(409);
   });
+});
+
+it("reações autenticadas, idempotência, limite, apuração por convidado e fechamento", async () => {
+  const f = fixture();
+  await f.create();
+  await f.call(f.a, "join", { name: "A" });
+  await f.call(f.b, "join", { name: "B" });
+  const entryId = randomUUID(),
+    ballotId = randomUUID();
+  await f.call(f.host, "sync", {
+    queue: [
+      {
+        id: entryId,
+        singer: "Cantor",
+        title: song.title,
+        status: "performing",
+      },
+    ],
+  });
+  await f.call(f.host, "openVote", { entryId, ballotId });
+  const reactionId = randomUUID();
+  const payload = { ballotId, reactionId, kind: "like" };
+  expect((await f.call(f.host, "react", payload)).status).toBe(403);
+  expect((await f.call(f.a, "react", payload)).status).toBe(200);
+  expect(
+    (await f.call(f.a, "react", payload)).body.ballot.reactions.count,
+  ).toBe(1);
+  expect(
+    (await f.call(f.a, "react", { ...payload, reactionId: randomUUID() }))
+      .status,
+  ).toBe(429);
+  expect(
+    (
+      await f.call(f.b, "react", {
+        ballotId,
+        reactionId: randomUUID(),
+        kind: "fire",
+      })
+    ).status,
+  ).toBe(200);
+  for (let i = 0; i < 5; i++) {
+    f.advance(2000);
+    expect(
+      (
+        await f.call(f.a, "react", {
+          ballotId,
+          reactionId: randomUUID(),
+          kind: "like",
+        })
+      ).status,
+    ).toBe(200);
+  }
+  f.advance(2000);
+  expect(
+    (
+      await f.call(f.a, "react", {
+        ballotId,
+        reactionId: randomUUID(),
+        kind: "fire",
+      })
+    ).status,
+  ).toBe(409);
+  const closed = await f.call(f.host, "closeVote", { ballotId });
+  expect(closed.body.ballot.reactions).toMatchObject({
+    count: 7,
+    participants: 2,
+    score: 87.5,
+  });
+  expect(JSON.stringify(closed.body.ballot.reactions)).not.toContain("guest");
+  expect(
+    (
+      await f.call(f.b, "react", {
+        ballotId,
+        reactionId: randomUUID(),
+        kind: "heart",
+      })
+    ).status,
+  ).toBe(409);
 });

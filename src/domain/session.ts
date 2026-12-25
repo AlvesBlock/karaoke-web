@@ -1,8 +1,15 @@
 import { freePolicy, parsePolicy, type RoundPolicy } from "./arena";
 import { hybridScore, validTechnical, type TechnicalResult } from "./vocal";
-export type ScoreSource = "manual" | "audience" | "technical" | "hybrid";
+import { validInteractive, type InteractiveResult } from "./experience";
+export type ScoreSource =
+  | "manual"
+  | "audience"
+  | "technical"
+  | "hybrid"
+  | "interactive";
 export type Evaluation =
   | { source: "audience"; votes: number }
+  | { source: "interactive"; result: InteractiveResult }
   | { source: "technical"; technical: TechnicalResult }
   | {
       source: "hybrid";
@@ -20,6 +27,8 @@ export type Entry = {
   score: number | null;
   scoreSource?: ScoreSource;
   technical?: TechnicalResult;
+  ambient?: { mode: "mixed-room"; estimate: TechnicalResult };
+  interactive?: InteractiveResult;
   audienceScore?: number;
   voteCount?: number;
   legacyTitle?: string;
@@ -125,14 +134,33 @@ export function finishEntry(
   score: number | null,
   skip = false,
   evaluation?: Evaluation,
+  ambient?: Entry["ambient"],
 ) {
   const entry = session.entries.find(
     (e) => e.id === session.activeId && e.status === "performing",
   );
   if (!entry || (score !== null && normalizeScore(score) === null))
     return false;
+  if (
+    !skip &&
+    ambient &&
+    (ambient.mode !== "mixed-room" ||
+      !validTechnical(ambient.estimate, entry.song?.id))
+  )
+    return false;
   if (!skip && evaluation) {
-    if (evaluation.source === "technical" || evaluation.source === "hybrid") {
+    if (evaluation.source === "interactive") {
+      if (
+        !validInteractive(evaluation.result) ||
+        (evaluation.result.ambient !== null &&
+          (!ambient || ambient.estimate.score !== evaluation.result.ambient))
+      )
+        return false;
+      score = evaluation.result.score;
+    } else if (
+      evaluation.source === "technical" ||
+      evaluation.source === "hybrid"
+    ) {
       if (!validTechnical(evaluation.technical, entry.song?.id)) return false;
       if (evaluation.source === "hybrid") {
         if (
@@ -164,6 +192,20 @@ export function finishEntry(
       ? {
           ...evaluation.technical,
           weights: { ...evaluation.technical.weights },
+        }
+      : undefined;
+  entry.interactive =
+    !skip && evaluation?.source === "interactive"
+      ? structuredClone(JSON.parse(JSON.stringify(evaluation.result)))
+      : undefined;
+  entry.ambient =
+    !skip && ambient
+      ? {
+          mode: "mixed-room",
+          estimate: {
+            ...ambient.estimate,
+            weights: { ...ambient.estimate.weights },
+          },
         }
       : undefined;
   entry.audienceScore =
@@ -257,6 +299,21 @@ function normalizeEntry(value: unknown): Entry | null {
   let metadata: Partial<Entry> =
     score === null ? {} : { scoreSource: "manual" };
   let restoredScore = score;
+  if (score !== null && e.scoreSource === "interactive") {
+    if (
+      validInteractive(e.interactive) &&
+      e.interactive.score === score &&
+      (e.interactive.ambient === null ||
+        (e.ambient?.mode === "mixed-room" &&
+          validTechnical(e.ambient.estimate, song?.id) &&
+          e.ambient.estimate.score === e.interactive.ambient))
+    )
+      metadata = { scoreSource: "interactive", interactive: e.interactive };
+    else {
+      restoredScore = null;
+      metadata = {};
+    }
+  }
   if (score !== null && e.scoreSource === "audience") {
     if (votes) metadata = { scoreSource: "audience", voteCount: votes };
     else {
@@ -300,6 +357,11 @@ function normalizeEntry(value: unknown): Entry | null {
     status,
     score: restoredScore,
     ...metadata,
+    ...(status === "finished" &&
+    e.ambient?.mode === "mixed-room" &&
+    validTechnical(e.ambient.estimate, song?.id)
+      ? { ambient: e.ambient }
+      : {}),
     ...(typeof e.legacyTitle === "string"
       ? { legacyTitle: cleanTitle(e.legacyTitle) }
       : {}),

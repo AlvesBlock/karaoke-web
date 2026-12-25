@@ -1,3 +1,4 @@
+import type { ReactionSummary } from "../domain/experience";
 import type { Entry, Song } from "../domain/session";
 export type RoomCredentials = { roomId: string; token: string };
 export type RoomQueueEntry = {
@@ -22,6 +23,8 @@ export type Ballot = {
   score: number | null;
   myRating: number | null;
   canVote: boolean;
+  canReact?: boolean;
+  reactions?: ReactionSummary & { remaining: number };
 };
 export type RoomView = {
   id: string;

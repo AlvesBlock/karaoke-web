@@ -2460,3 +2460,254 @@ footer {
     width: min(340px, 35vh, 70vw);
   }
 }
+
+/* Interactive Smart TV mode: reserve space outside the provider iframe. */
+.smart-tv--presentation .screen-performance--vote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(170px, 21vw, 420px);
+  align-items: stretch;
+}
+.tv-vote-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 1.3vh, 18px);
+  background: linear-gradient(155deg, #2b2346, #141421);
+  padding: clamp(8px, 1.3vw, 22px);
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  color: #fff;
+}
+.tv-vote-rail > svg {
+  color: var(--stage-accent);
+}
+.tv-vote-rail h2 {
+  font-size: clamp(16px, 2vw, 31px);
+  line-height: 1.15;
+}
+.tv-vote-rail p,
+.tv-vote-rail strong,
+.tv-vote-rail > span {
+  font-size: clamp(12px, 1.4vw, 22px);
+}
+.tv-vote-rail a {
+  display: block;
+  width: 100%;
+  max-width: min(100%, 38vh);
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.tv-vote-rail img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.reaction-buttons {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.reaction-buttons button {
+  min-width: 0;
+  min-height: 62px;
+  flex-direction: column;
+  padding: 8px 3px;
+  gap: 3px;
+}
+.reaction-buttons button span {
+  font-size: clamp(23px, 6vw, 32px);
+}
+.reaction-buttons button small {
+  font-size: 10px;
+  white-space: normal;
+}
+.guest-reactions {
+  margin: 12px 0 20px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.tv-reactions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 32px;
+}
+.tv-reaction {
+  display: inline-block;
+  font-size: clamp(25px, 3vw, 46px);
+  animation: reaction-pop 1.2s ease both;
+}
+@keyframes reaction-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.5);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.25);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.ambient-sync {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 10px;
+  border-radius: 10px;
+  background: #11111c;
+}
+.tv-result {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  min-height: 0;
+  text-align: center;
+}
+.result-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 1.2vh, 14px);
+  width: min(100%, 900px);
+}
+.result-content h1 {
+  font-size: clamp(30px, 6vh, 76px);
+  overflow-wrap: anywhere;
+}
+.result-trophy {
+  color: #ffd76d;
+  width: clamp(32px, 8vh, 80px);
+  height: auto;
+}
+.result-score {
+  font-size: clamp(68px, 17vh, 210px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  color: var(--stage-accent);
+  animation: score-reveal 0.65s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.result-score small {
+  font-size: 0.28em;
+  letter-spacing: 0;
+}
+.result-champion .result-score {
+  color: #ffd76d;
+}
+.result-parts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.result-parts span {
+  padding: 6px 12px;
+  background: #ffffff14;
+  border-radius: 10px;
+}
+.result-ranking {
+  display: grid;
+  gap: 4px;
+  width: min(90%, 560px);
+}
+.result-ranking h3 {
+  font-size: clamp(16px, 2.4vh, 26px);
+}
+.result-ranking > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: #ffffff13;
+  padding: 7px 12px;
+  border-radius: 8px;
+}
+.result-confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.result-confetti i {
+  position: absolute;
+  top: -20px;
+  width: 10px;
+  height: 18px;
+  border-radius: 3px;
+  opacity: 0;
+  animation: confetti-fall 3.5s linear both;
+}
+.result-thanks .result-confetti,
+.result-applause .result-confetti {
+  display: none;
+}
+.result-stars .result-confetti i:nth-child(2n) {
+  display: none;
+}
+.result-applause .result-trophy {
+  animation: reaction-pop 1s ease both;
+}
+@keyframes confetti-fall {
+  0% {
+    opacity: 0;
+    transform: translateY(-8vh) rotate(0deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(115vh) rotate(680deg);
+  }
+}
+@keyframes score-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-reaction,
+  .result-score,
+  .result-trophy {
+    animation: none;
+  }
+  .result-confetti {
+    display: none;
+  }
+}
+
+.smart-tv--result {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding: clamp(8px, 2vh, 24px);
+  gap: 0;
+}
+@media (max-width: 900px) {
+  .studio-grid--tv {
+    grid-template-areas: "stage" "mic" "queue";
+  }
+}

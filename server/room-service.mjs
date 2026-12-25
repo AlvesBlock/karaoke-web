@@ -12,6 +12,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[0-9a-f]{64}$/i;
 const videoPattern = /^[\w-]{11}$/;
 const entryPattern = /^[\w-]{1,100}$/;
+const REACTION_POINTS = { like: 75, happy: 82, clap: 90, heart: 95, fire: 100 };
+const REACTION_LIMIT = 6;
 const statuses = new Set(["waiting", "performing", "finished", "skipped"]);
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 const clean = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -80,6 +82,36 @@ function resultOf(ballot) {
       : null,
   };
 }
+function reactionResult(ballot, role, actor) {
+  const entries = ballot.reactions ?? [];
+  const byGuest = new Map();
+  for (const r of entries) {
+    const values = byGuest.get(r.guest) ?? [];
+    values.push(REACTION_POINTS[r.kind]);
+    byGuest.set(r.guest, values);
+  }
+  const scores = [...byGuest.values()].map(
+    (a) => a.reduce((sum, v) => sum + v, 0) / a.length,
+  );
+  return {
+    count: entries.length,
+    participants: scores.length,
+    score:
+      ballot.status === "closed" && scores.length
+        ? Math.round(
+            (scores.reduce((sum, v) => sum + v, 0) / scores.length) * 10,
+          ) / 10
+        : null,
+    recent:
+      role === "host"
+        ? entries.slice(-12).map(({ id, kind }) => ({ id, kind }))
+        : [],
+    remaining:
+      role === "guest"
+        ? Math.max(0, REACTION_LIMIT - (byGuest.get(actor)?.length ?? 0))
+        : 0,
+  };
+}
 function view(room, role, actor) {
   const ballot = room.ballot;
   const requests = room.requests
@@ -107,6 +139,16 @@ function view(room, role, actor) {
           status: ballot.status,
           count: resultOf(ballot).count,
           score: ballot.status === "closed" ? resultOf(ballot).score : null,
+          reactions: reactionResult(ballot, role, actor),
+          canReact:
+            role === "guest" &&
+            !room.closed &&
+            ballot.status === "open" &&
+            !room.requests.some(
+              (r) => r.id === ballot.entryId && r.guest === actor,
+            ) &&
+            (ballot.reactions ?? []).filter((r) => r.guest === actor).length <
+              REACTION_LIMIT,
           myRating: role === "guest" ? (ballot.votes[actor] ?? null) : null,
           canVote:
             role === "guest" &&
@@ -133,7 +175,7 @@ function requireGuest(role) {
 function openRoom(room) {
   if (room.closed) fail(409, "A sala foi encerrada.");
 }
-function apply(room, body, actor) {
+function apply(room, body, actor, now) {
   const role =
     room.hostHash === actor
       ? "host"
@@ -242,6 +284,7 @@ function apply(room, body, actor) {
       title: current.title,
       status: "open",
       votes: {},
+      reactions: [],
     };
   } else if (action === "closeVote") {
     requireHost(role);
@@ -251,6 +294,38 @@ function apply(room, body, actor) {
     if (room.ballot.status !== "open")
       fail(409, "Esta votação não está aberta.");
     room.ballot.status = "closed";
+  } else if (action === "react") {
+    requireGuest(role);
+    const ballot = room.ballot;
+    if (!ballot || ballot.id !== body.ballotId)
+      fail(404, "Votação não encontrada.");
+    if (
+      !uuid.test(body.reactionId ?? "") ||
+      typeof body.kind !== "string" ||
+      !Object.hasOwn(REACTION_POINTS, body.kind)
+    )
+      fail(400, "Reação inválida.");
+    if (room.requests.some((r) => r.id === ballot.entryId && r.guest === actor))
+      fail(403, "Você não pode reagir à própria apresentação.");
+    ballot.reactions ??= [];
+    const existing = ballot.reactions.find((r) => r.id === body.reactionId);
+    if (existing) {
+      if (existing.guest === actor && existing.kind === body.kind)
+        return { role, changed: false };
+      fail(409, "Identificador de reação já utilizado.");
+    }
+    if (ballot.status !== "open") fail(409, "As interações foram encerradas.");
+    const mine = ballot.reactions.filter((r) => r.guest === actor);
+    if (mine.length >= REACTION_LIMIT)
+      fail(409, "Limite de 6 reações por apresentação.");
+    if (mine.length && now - mine[mine.length - 1].at < 2000)
+      fail(429, "Aguarde dois segundos entre reações.");
+    ballot.reactions.push({
+      id: body.reactionId,
+      kind: body.kind,
+      guest: actor,
+      at: now,
+    });
   } else if (action === "vote") {
     requireGuest(role);
     if (!room.ballot || room.ballot.id !== body.ballotId)
@@ -346,7 +421,7 @@ export function createRoomHandler({
         });
         checkRoom(current?.data, now);
         const room = structuredClone(current.data);
-        const { role, changed } = apply(room, body, actor);
+        const { role, changed } = apply(room, body, actor, now);
         if (!changed) return json(view(room, role, actor));
         room.revision++;
         const result = await store.setJSON(key, room, {

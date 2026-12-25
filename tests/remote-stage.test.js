@@ -190,3 +190,36 @@ describe("pareamento remoto", () => {
     expect((await f.send("screenSync", screen)).body.commands).toEqual([c]);
   });
 });
+
+it("retorna somente idade limitada da telemetria, RTT e ack, sem relógio do dispositivo", async () => {
+  const f = fixture();
+  await f.connect();
+  await f.sync();
+  f.advance(1000);
+  const player = {
+    ready: true,
+    playing: true,
+    elapsed: 12,
+    duration: 180,
+    error: "",
+    sampledAt: 123456789,
+  };
+  await f.send("screenSync", screen, {
+    entryId: active.id,
+    player,
+    ack: 0,
+    sampleAgeMs: 40,
+    screenRttMs: 100,
+  });
+  f.advance(100);
+  const r = await f.sync();
+  expect(r.body.timing).toEqual({
+    sampleId: 101000,
+    ageMs: 140,
+    screenRttMs: 100,
+    ack: 0,
+  });
+  expect(r.body.player.sampledAt).toBeUndefined();
+  f.advance(2500);
+  expect((await f.sync()).body.timing).toBeNull();
+});

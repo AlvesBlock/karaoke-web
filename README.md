@@ -1,4 +1,4 @@
-# Karaoke Star — Studio 2.4.1
+# Karaoke Star — Studio 2.5
 
 Painel de karaokê em português para organizar repertório, cantores e rodadas. A fundação usa Vue 3, TypeScript, Pinia, Vite e funções Netlify. O microfone convencional permanece conectado ao equipamento de som; o navegador pode monitorar uma entrada de áudio sem devolver a voz para a saída.
 
@@ -31,16 +31,16 @@ Por solicitação do proprietário, a publicação de homologação mantém temp
 
 - Estúdio responsivo em PT-BR, fila editável e reordenável, catálogo pesquisável, player oficial e histórico local.
 - Uma apresentação ativa por vez; quem não tem música pode entrar na fila e escolher depois.
-- Notas manual, do público, técnica e híbrida, explicitamente identificadas; sem avaliação, não há ranking inventado.
+- Notas manual, do público, técnica, híbrida e interativa (modo livre Smart TV), explicitamente identificadas; sem avaliação, não há ranking inventado.
 - Arena: modo livre ou competição com regras fixadas, classificação por modalidade, mínimo de votos, pesos técnicos, empates e conquistas reais; integração ao telão e histórico.
 - Telão em janela independente no mesmo navegador e modo Smart TV em `/tv`, pareado pelo celular via QR Code de uso único. Player exclusivo no telão, identidade do evento e pódio com empates. PWA instalável com cache limitado ao shell.
-- Salas interativas com QR Code, pedidos moderados, fila compartilhada e votação de 1 a 5 estrelas, com atualização periódica.
+- Salas interativas com QR Code visível na TV durante a votação, pedidos moderados, fila compartilhada, reações e votação de 1 a 5 estrelas; resultado interativo com celebração visual e classificação.
 - O catálogo possui paginação, limite de 500 itens por consulta, deduplicação e tratamento de erros. A função só retorna metadados.
 - O microfone convencional pode ser monitorado, sem gravar, transmitir ou reproduzir a voz pelo navegador.
 - Persistência local versionada, com migração conservadora do histórico e da fila antigos. Nenhuma nota aleatória anterior é importada como válida.
 
 ## Escopo
 
-A versão 2.2 implementou salas remotas, votação por QR Code, telão independente no mesmo computador e PWA instalável. A versão 2.2.1 acrescentou avaliação vocal local com Pitchy e referências MIDI/JSON autorizadas. A versão 2.3 acrescenta a [Arena e gamificação](docs/fase-4-arena.md). A versão 2.4 acrescenta o [modo Smart TV por QR Code](docs/fase-5-smart-tv.md), sem PC e sem espelhamento. A correção 2.4.1 adapta a reprodução ao viewport da TV, com controles locais apenas quando necessários e retorno ao palco ao término. Não implementa microfone pelo celular, avaliação técnica vocal remota, duetos ou Google Cast. Veja [motor vocal e homologação](docs/fase-2.2.1-vocal.md). O fluxo antigo de votação local não é exposto no build. As mídias e imagens legadas permanecem no histórico/repositorio, mas não são publicadas pelo build novo. O aplicativo não baixa, separa nem transforma áudio de vídeos; utilize somente conteúdos que você esteja autorizado a reproduzir.
+A versão 2.2 implementou salas remotas, votação por QR Code, telão independente no mesmo computador e PWA instalável. A versão 2.2.1 acrescentou avaliação vocal local com Pitchy e referências MIDI/JSON autorizadas. A versão 2.3 acrescenta a [Arena e gamificação](docs/fase-4-arena.md). A versão 2.4 acrescenta o [modo Smart TV por QR Code](docs/fase-5-smart-tv.md), sem PC e sem espelhamento. A correção 2.4.1 adapta a reprodução ao viewport da TV, com controles locais apenas quando necessários e retorno ao palco ao término. A versão 2.5 oferece captação opcional do ambiente pelo microfone do celular, estimativa acústica auxiliar quando há referência e sincronização, reações, apuração interativa e celebração visual. Não transmite o microfone, não faz isolamento profissional da voz, duetos ou Google Cast. Consulte [modo evento Smart TV 2.5](docs/fase-6-evento-tv.md). Veja [motor vocal e homologação](docs/fase-2.2.1-vocal.md). O fluxo antigo de votação local não é exposto no build. As mídias e imagens legadas permanecem no histórico/repositorio, mas não são publicadas pelo build novo. O aplicativo não baixa, separa nem transforma áudio de vídeos; utilize somente conteúdos que você esteja autorizado a reproduzir.
 
 Veja [telão e PWA](docs/fase-3-tela.md), [salas interativas e homologação](docs/fase-2-salas.md), [arquitetura e operação](docs/fundacao-2.0.md) e [checklist de validação](docs/validacao.md).

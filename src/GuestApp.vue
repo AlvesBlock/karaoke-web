@@ -22,6 +22,7 @@ import {
   ROOM_ID,
   type RoomView,
 } from "./services/rooms";
+import { REACTIONS, type ReactionKind } from "./domain/experience";
 const roomId =
   new URL(location.href).searchParams.get("sala")?.toLowerCase() ?? "";
 const valid = ROOM_ID.test(roomId);
@@ -139,6 +140,31 @@ async function musicRequest(id: string) {
     tab.value = "requests";
   } else if (connected.value) pendingRequest.value = null;
 }
+let pendingReaction: {
+  id: string;
+  kind: ReactionKind;
+  ballotId: string;
+} | null = null;
+async function react(kind: ReactionKind) {
+  const b = ballot.value;
+  if (!b?.canReact || busy.value) return;
+  if (
+    !pendingReaction ||
+    pendingReaction.kind !== kind ||
+    pendingReaction.ballotId !== b.id
+  )
+    pendingReaction = { id: crypto.randomUUID(), kind, ballotId: b.id };
+  if (
+    await action("react", {
+      ballotId: b.id,
+      reactionId: pendingReaction.id,
+      kind,
+    })
+  ) {
+    pendingReaction = null;
+    notice.value = "Reação enviada ao palco!";
+  } else if (connected.value) pendingReaction = null;
+}
 async function vote() {
   if (!ballot.value || !selectedRating.value) return;
   if (
@@ -194,7 +220,7 @@ onBeforeUnmount(() => {
           ><label class="check-field"
             ><input type="checkbox" v-model="consent" required />Aceito
             compartilhar meu nome e pedidos na sala e contribuir com o resultado
-            agregado da votação.</label
+            agregado da votação e das reações.</label
           >
           <p v-if="error" role="alert" class="error">{{ error }}</p>
           <button class="primary full" :disabled="busy" type="submit">
@@ -250,6 +276,35 @@ onBeforeUnmount(() => {
                 <h2>Votação aberta</h2>
                 <p>{{ ballot.singer }} · {{ ballot.title }}</p>
               </div>
+            </div>
+            <div v-if="ballot.reactions" class="guest-reactions">
+              <strong>Reaja à apresentação</strong>
+              <div
+                class="reaction-buttons"
+                role="group"
+                aria-label="Reações ao cantor"
+              >
+                <button
+                  v-for="r in REACTIONS"
+                  :key="r.kind"
+                  type="button"
+                  class="secondary"
+                  :aria-label="r.label"
+                  :disabled="busy || !ballot.canReact"
+                  @click="react(r.kind)"
+                >
+                  <span aria-hidden="true">{{ r.emoji }}</span
+                  ><small>{{ r.label }}</small>
+                </button>
+              </div>
+              <p class="hint">
+                {{
+                  ballot.canReact
+                    ? ballot.reactions.remaining +
+                      " reação(ões) disponíveis · aguarde 2 s entre envios"
+                    : "Interações indisponíveis ou limite atingido."
+                }}
+              </p>
             </div>
             <template v-if="ballot.myRating !== null"
               ><p class="vote-success">

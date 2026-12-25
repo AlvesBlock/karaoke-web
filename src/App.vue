@@ -63,6 +63,7 @@ import {
   saveIdentity,
   useStageHost,
   type StageSnapshot,
+  type Celebration,
   idlePlayer,
   type PlayerState,
 } from "./services/stage";
@@ -79,11 +80,14 @@ import {
   type ScoreSource,
   type Song,
 } from "./domain/session";
+import { interactiveScore } from "./domain/experience";
 import { loadCatalog, type CatalogStatus } from "./services/catalog";
 const session = useSession();
 const control = useRoom();
 const identity = ref(readIdentity());
 const podium = ref<StageSnapshot["podium"]>(null);
+const celebration = ref<Celebration | null>(null);
+const tvVotingBusy = ref(false);
 const stageSnapshot = computed<StageSnapshot>(() => ({
   identity: { ...identity.value },
   round: session.state.roundName,
@@ -98,12 +102,15 @@ const stageSnapshot = computed<StageSnapshot>(() => ({
         count: control.activeBallot.count,
         status: control.activeBallot.status,
         score: control.activeBallot.score,
+        reactions: control.activeBallot.reactions?.count ?? 0,
+        recent: control.activeBallot.reactions?.recent ?? [],
       }
     : null,
   podium: podium.value,
+  celebration: celebration.value,
 }));
 const localStage = useStageHost(stageSnapshot, () => finishDialog());
-const tvStage = useRemoteStageHost(stageSnapshot, () => finishDialog());
+const tvStage = useRemoteStageHost(stageSnapshot, () => finishDialog(true));
 const tvEnabled = tvStage.enabled,
   tvPending = tvStage.pending,
   tvBusy = tvStage.busy;
@@ -120,8 +127,13 @@ const stageError = computed(
 const remoteState = computed(() => activeStage.value.player.value);
 const stageConnecting = computed(() => activeStage.value.busy.value);
 const stage = {
-  command: (action: Parameters<typeof localStage.command>[0], value?: number) =>
-    activeStage.value.command(action, value),
+  command: (
+    action: Parameters<typeof localStage.command>[0],
+    value?: number,
+  ) => {
+    if (tvEnabled.value && action === "restart") vocal.reset();
+    activeStage.value.command(action, value);
+  },
   focus: () => {
     if (!tvEnabled.value) localStage.focus();
   },
@@ -149,6 +161,7 @@ async function pairTv() {
 }
 function showPodium() {
   if (session.active) return;
+  celebration.value = null;
   podium.value = arenaPodium(
     session.state.roundName,
     session.state.entries,
@@ -167,6 +180,7 @@ function showHistoryPodium(round: (typeof session.state.history)[number]) {
 }
 function showArenaPodium(roundId: string, filter: ScoreFilter) {
   if (session.active || !stageConnected.value) return;
+  celebration.value = null;
   if (roundId === "current") {
     podium.value = arenaPodium(
       session.state.roundName,
@@ -243,7 +257,9 @@ const vocalActive = computed(() =>
 );
 const vocalClock = computed(() =>
   tvEnabled.value
-    ? idlePlayer()
+    ? stageConnected.value
+      ? remoteState.value
+      : idlePlayer()
     : stageEnabled.value
       ? stageConnected.value
         ? remoteState.value
@@ -263,6 +279,16 @@ const vocal = useVocal(
   vocalActive,
   vocalClock,
   computed(() => modal.value === "finish"),
+  { mode: tvEnabled, anchor: tvStage.anchor },
+);
+watch([tvEnabled, stageConnected], ([mode, connected], [wasMode]) => {
+  if ((mode && !connected) || mode !== wasMode) vocal.stop();
+});
+watch(
+  () => session.active?.id,
+  (id, previous) => {
+    if (tvEnabled.value && previous && !id) vocal.stop();
+  },
 );
 watch(page, (value) => {
   if (value !== "studio") vocal.stop();
@@ -282,6 +308,114 @@ function applyArenaWeights() {
 }
 const technicalMode = ref<"none" | "technical" | "hybrid">("none");
 const technicalSnapshot = ref<TechnicalResult | null>(null);
+const ambientSnapshot = ref<TechnicalResult | null>(null);
+const useInteractive = ref(false);
+const finishing = ref(false);
+const autoSeconds = ref(0);
+let autoTimer: number | undefined;
+function stopAuto() {
+  if (autoTimer !== undefined) clearInterval(autoTimer);
+  autoTimer = undefined;
+  autoSeconds.value = 0;
+}
+function startAuto() {
+  stopAuto();
+  autoSeconds.value = 15;
+  autoTimer = window.setInterval(() => {
+    if (
+      modal.value !== "finish" ||
+      !useInteractive.value ||
+      scoreInput.value !== "" ||
+      !session.active
+    ) {
+      stopAuto();
+      return;
+    }
+    if (--autoSeconds.value <= 0) {
+      stopAuto();
+      void finish();
+    }
+  }, 1000);
+}
+onBeforeUnmount(stopAuto);
+const interactiveEligible = computed(
+  () => tvEnabled.value && session.state.policy.mode === "free",
+);
+const eventResult = computed(() => {
+  const b = control.activeBallot;
+  const closed = b?.status === "closed";
+  return interactiveScore({
+    audience:
+      closed && b.score !== null && b.count
+        ? { score: b.score, count: b.count }
+        : null,
+    ambient: ambientSnapshot.value?.score ?? null,
+    reactions:
+      closed && b.reactions?.score != null && b.reactions.count
+        ? {
+            score: b.reactions.score,
+            count: b.reactions.count,
+            participants: b.reactions.participants,
+          }
+        : null,
+  });
+});
+async function enableTvVoting() {
+  if (tvVotingBusy.value) return;
+  tvVotingBusy.value = true;
+  try {
+    if (!control.room || control.room.closed) {
+      if (
+        !(await control.create(
+          identity.value.name || "Karaoke Star",
+          songs.value,
+        ))
+      )
+        return;
+    }
+    if (
+      session.active &&
+      control.activeBallot?.status !== "open" &&
+      control.activeBallot?.status !== "closed"
+    ) {
+      if (!(await control.openVote())) return;
+    }
+    notice.value = "Participação habilitada. QR Code disponível no telão.";
+  } finally {
+    tvVotingBusy.value = false;
+  }
+}
+function showResult(entry: Entry) {
+  if (!tvEnabled.value) return;
+  const board = buildArena(session.state.entries, session.state.policy);
+  const position =
+    board.standings.find((x) => x.id === entry.id)?.position ?? null;
+  const r = entry.interactive;
+  const components: { label: string; score: number }[] = [];
+  if (r?.audience)
+    components.push({ label: "Público", score: r.audience.score });
+  if (r?.ambient != null)
+    components.push({ label: "Estimativa ambiente", score: r.ambient });
+  if (r?.reactions)
+    components.push({ label: "Interação", score: r.reactions.score });
+  const current: Celebration = {
+    id: entry.id,
+    singer: entry.singer,
+    score: entry.score,
+    source: entry.score === null ? null : (entry.scoreSource ?? "manual"),
+    position,
+    ranking: board.standings
+      .slice(0, 3)
+      .map(({ singer, score, position }) => ({ singer, score, position })),
+    components,
+  };
+  podium.value = null;
+  celebration.value = current;
+  window.setTimeout(() => {
+    if (celebration.value?.id === current.id) celebration.value = null;
+  }, 18000);
+}
+
 const vocalSongs = computed(() =>
   Array.from(
     new Map(
@@ -298,6 +432,7 @@ const sourceLabel = (source?: ScoreSource) =>
     audience: "público",
     technical: "técnica",
     hybrid: "híbrida",
+    interactive: "interativa",
   })[source ?? "manual"];
 const editing = ref<string | null>(null),
   singer = ref(""),
@@ -364,6 +499,7 @@ async function openModal(kind: typeof modal.value) {
   if (dialog.value && !dialog.value.open) dialog.value.showModal();
 }
 function closeModal() {
+  stopAuto();
   if (dialog.value?.open) dialog.value.close();
   modal.value = null;
   returnFocus?.focus();
@@ -436,15 +572,23 @@ function begin(entry: Entry) {
   }
   if (session.begin(entry.id)) {
     podium.value = null;
+    celebration.value = null;
     notice.value =
       "Apresentação preparada. Inicie a reprodução quando o cantor estiver pronto.";
     navigate("studio");
+    if (tvEnabled.value && control.room && !control.room.closed)
+      void control.openVote();
   }
 }
-function finishDialog() {
+function finishDialog(naturalEnd = false) {
   if (!session.active) return;
   if (modal.value === "finish") return;
   scoreInput.value = "";
+  useInteractive.value = interactiveEligible.value;
+  ambientSnapshot.value = tvEnabled.value
+    ? (vocal.report.value?.result ?? null)
+    : null;
+  if (tvEnabled.value) vocal.stop();
   technicalMode.value = "none";
   technicalSnapshot.value = tvEnabled.value
     ? null
@@ -468,6 +612,7 @@ function finishDialog() {
   }
   discardOpenVote.value = false;
   void openModal("finish");
+  if (naturalEnd && interactiveEligible.value) startAuto();
 }
 async function closeVoteForFinish() {
   if (await control.closeVote()) {
@@ -488,7 +633,24 @@ async function closeVoteForFinish() {
     }
   }
 }
-function finish(skip = false) {
+async function finish(skip = false) {
+  if (finishing.value) return;
+  stopAuto();
+  const automatic =
+    !skip &&
+    interactiveEligible.value &&
+    useInteractive.value &&
+    scoreInput.value === "";
+  if (automatic && control.activeBallot?.status === "open") {
+    finishing.value = true;
+    const ok = await control.closeVote();
+    finishing.value = false;
+    if (!ok) {
+      formError.value =
+        "Não foi possível apurar votos e reações. Tente novamente.";
+      return;
+    }
+  }
   let score: number | null = null;
   let evaluation: Evaluation | undefined;
   if (
@@ -500,7 +662,13 @@ function finish(skip = false) {
       "Encerre a votação ou confirme o descarte da votação aberta.";
     return;
   }
-  if (!skip && technicalMode.value !== "none") {
+  if (automatic) {
+    const result = eventResult.value;
+    if (result) {
+      score = result.score;
+      evaluation = { source: "interactive", result };
+    }
+  } else if (!skip && technicalMode.value !== "none") {
     const technical = technicalSnapshot.value;
     if (!technical) {
       formError.value = "Medição técnica insuficiente.";
@@ -540,9 +708,19 @@ function finish(skip = false) {
     }
   }
   const id = session.active?.id;
-  if (session.finish(score, skip, evaluation)) {
+  if (
+    session.finish(
+      score,
+      skip,
+      evaluation,
+      ambientSnapshot.value
+        ? { mode: "mixed-room", estimate: ambientSnapshot.value }
+        : undefined,
+    )
+  ) {
     notice.value = skip ? "Apresentação pulada." : "Apresentação encerrada.";
     const item = session.state.entries.find((e) => e.id === id);
+    if (!skip && item) showResult(item);
     if (!skip && item && session.state.policy.mode === "competition") {
       const reason = exclusion(item, session.state.policy);
       notice.value = reason
@@ -847,8 +1025,8 @@ const date = (iso: string) =>
             </div>
             <p v-if="stageError" class="error" role="alert">{{ stageError }}</p>
             <p v-if="tvEnabled" class="hint">
-              Mantenha o estúdio aberto. A avaliação técnica vocal não está
-              disponível neste modo; use notas manuais ou do público.
+              Mantenha o estúdio aberto. Ative a análise ambiente no celular e a
+              votação para obter uma nota recreativa com entradas reais.
             </p>
             <p v-else class="hint">
               Abra o telão no computador ou conecte uma Smart TV pelo QR Code.
@@ -909,7 +1087,7 @@ const date = (iso: string) =>
               </article>
             </div>
           </section>
-          <section v-else-if="!control.room" class="room-invite-strip">
+          <section v-else class="room-invite-strip">
             <div>
               <Users :size="20" /><span
                 ><strong>Participe com amigos</strong
@@ -920,6 +1098,15 @@ const date = (iso: string) =>
               >
             </div>
             <button
+              v-if="tvEnabled"
+              class="primary"
+              :disabled="tvVotingBusy || control.busy || !stageConnected"
+              @click="enableTvVoting"
+            >
+              {{ tvVotingBusy ? "Ativando…" : "Ativar votação na TV" }}
+            </button>
+            <button
+              v-else
               class="secondary"
               :disabled="!!session.active"
               @click="navigate('room')"
@@ -959,7 +1146,7 @@ const date = (iso: string) =>
               </div>
             </div>
           </div>
-          <div class="studio-grid">
+          <div class="studio-grid" :class="{ 'studio-grid--tv': tvEnabled }">
             <section class="panel stage">
               <div class="panel-head">
                 <div class="icon-tile"><Radio :size="20" /></div>
@@ -1019,6 +1206,13 @@ const date = (iso: string) =>
                         · {{ control.activeBallot.score }} pts</template
                       ></span
                     ><span v-else>Abra a votação para os participantes.</span>
+                    <span v-if="control.activeBallot?.reactions?.count"
+                      >{{ control.activeBallot.reactions.count }} reações ·
+                      {{
+                        control.activeBallot.reactions.participants
+                      }}
+                      participantes</span
+                    >
                   </div>
                   <button
                     v-if="control.activeBallot?.status === 'open'"
@@ -1045,7 +1239,7 @@ const date = (iso: string) =>
                     "
                   >
                     <SkipForward :size="17" /> Devolver à fila</button
-                  ><button class="primary" @click="finishDialog">
+                  ><button class="primary" @click="finishDialog()">
                     <Check :size="17" /> Encerrar apresentação
                   </button>
                 </div>
@@ -1180,7 +1374,7 @@ const date = (iso: string) =>
               </div>
             </section>
             <VocalPanel
-              v-if="!tvEnabled"
+              :key="tvEnabled ? 'ambient' : 'local'"
               :vocal="vocal"
               :current-video="session.active?.song?.id ?? null"
               :playing="vocalClock.playing"
@@ -1356,6 +1550,15 @@ const date = (iso: string) =>
                   {{ entry.technical.notes }}% · cobertura
                   {{ entry.technical.coverage }}%</small
                 >
+                <small v-if="entry.ambient"
+                  >Estimativa ambiente {{ entry.ambient.estimate.score }} pts ·
+                  não isolada</small
+                >
+                <small v-if="entry.interactive"
+                  >Interativa:
+                  {{ entry.interactive.audience?.count ?? 0 }} votos ·
+                  {{ entry.interactive.reactions?.count ?? 0 }} reações</small
+                >
                 <small v-if="entry.scoreSource === 'hybrid'"
                   >Público {{ entry.audienceScore }} pts ·
                   {{ entry.voteCount }} voto(s)</small
@@ -1447,7 +1650,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.4.1
+        Karaoke Star · Studio 2.5
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
@@ -1547,6 +1750,37 @@ const date = (iso: string) =>
           {{ describePolicy(session.state.policy) }}. Avaliações fora dos
           critérios permanecem registradas, mas não entram na classificação.
         </p>
+        <div v-if="interactiveEligible" class="room-confirm">
+          <label class="check-field"
+            ><input
+              type="checkbox"
+              v-model="useInteractive"
+              @change="if (!useInteractive) stopAuto();"
+            />
+            Calcular resultado interativo automaticamente</label
+          >
+          <div v-if="autoSeconds" class="room-actions">
+            <strong>Apuração em {{ autoSeconds }} s</strong
+            ><button type="button" class="secondary" @click="stopAuto">
+              Aguardar mais votos
+            </button>
+          </div>
+          <p class="hint">
+            Público 55% · ambiente 35% · reações 10%. Os pesos são
+            redistribuídos entre as entradas válidas. Se não houver nenhuma, não
+            há nota. Concluir apura e encerra a votação.
+          </p>
+          <p v-if="ambientSnapshot">
+            Estimativa acústica auxiliar: {{ ambientSnapshot.score }} pts
+            (mistura de voz e música).
+          </p>
+          <p v-if="control.activeBallot?.reactions?.count">
+            {{ control.activeBallot.reactions.count }} reações recebidas.
+          </p>
+          <p v-if="eventResult && control.activeBallot?.status !== 'open'">
+            <strong>Resultado interativo: {{ eventResult.score }} pts</strong>
+          </p>
+        </div>
         <div
           v-if="control.activeBallot?.status === 'open'"
           class="room-confirm"
@@ -1629,11 +1863,15 @@ const date = (iso: string) =>
             pts
           </p>
         </div>
-        <p v-else class="hint">
+        <p v-else-if="!tvEnabled" class="hint">
           Nota técnica indisponível: referência, calibração ou amostras
           insuficientes.
         </p>
-        <label v-if="!useAudience && technicalMode === 'none'" class="field"
+        <label
+          v-if="
+            (!useAudience || interactiveEligible) && technicalMode === 'none'
+          "
+          class="field"
           >Nota manual (opcional, 0–100)<input
             type="number"
             min="0"
@@ -1641,6 +1879,13 @@ const date = (iso: string) =>
             step="0.1"
             v-model="scoreInput"
             placeholder="Sem nota"
+            @input="
+              if (scoreInput !== '') {
+                stopAuto();
+                useInteractive = false;
+                useAudience = false;
+              }
+            "
         /></label>
         <p class="hint">
           As notas manual, técnica, híbrida e do público são identificadas
@@ -1650,8 +1895,8 @@ const date = (iso: string) =>
         <div class="dialog-actions">
           <button type="button" class="secondary" @click="finish(true)">
             Pular apresentação</button
-          ><button type="submit" class="primary">
-            <Check :size="17" /> Concluir
+          ><button type="submit" class="primary" :disabled="finishing">
+            <Check :size="17" /> {{ finishing ? "Apurando…" : "Concluir" }}
           </button>
         </div>
       </form>
