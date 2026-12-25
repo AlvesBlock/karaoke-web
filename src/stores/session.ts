@@ -74,11 +74,22 @@ export const useSession = defineStore("session", () => {
     completed,
     active,
     add,
+    importRequest: (id: string, singer: string, song: Song) => {
+      if (
+        state.entries.some((e) => e.id === id) ||
+        state.history.some((r) => r.entries.some((e) => e.id === id))
+      )
+        return true;
+      return addEntry(state, singer, song, id);
+    },
     edit,
     remove,
     begin: (id: string) => beginEntry(state, id),
-    finish: (score: number | null, skip = false) =>
-      finishEntry(state, score, skip),
+    finish: (
+      score: number | null,
+      skip = false,
+      evaluation?: { source: "audience"; votes: number },
+    ) => finishEntry(state, score, skip, evaluation),
     cancel: () => cancelEntry(state),
     move: (id: string, delta: -1 | 1) => moveEntry(state, id, delta),
     archive: () => closeRound(state, crypto.randomUUID(), new Date()),

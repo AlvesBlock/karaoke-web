@@ -109,3 +109,16 @@ describe("validação de vídeo", () => {
     expect(videoIdFromInput("javascript:alert(1)")).toBeNull();
   });
 });
+
+it("persiste a procedência da nota do público e quantidade real de votos", () => {
+  const s = blankSession();
+  addEntry(s, "A", song, "a");
+  beginEntry(s, "a");
+  expect(finishEntry(s, 90, false, { source: "audience", votes: 2 })).toBe(
+    true,
+  );
+  expect(closeRound(s, "round", new Date())).toBe(true);
+  expect(
+    restoreSession(JSON.stringify(s))?.history[0]?.entries[0],
+  ).toMatchObject({ score: 90, scoreSource: "audience", voteCount: 2 });
+});

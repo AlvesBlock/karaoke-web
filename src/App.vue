@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watch,
+} from "vue";
 import {
   AudioLines,
   ArrowDown,
@@ -26,9 +33,14 @@ import {
   SkipForward,
   ChevronRight,
   RefreshCw,
+  Users,
+  Star,
 } from "lucide-vue-next";
 import StagePlayer from "./components/StagePlayer.vue";
 import MicMonitor from "./components/MicMonitor.vue";
+import RoomHost from "./components/RoomHost.vue";
+import { useRoom } from "./stores/room";
+import { queueProjection } from "./services/rooms";
 import { useSession } from "./stores/session";
 import {
   cleanTitle,
@@ -40,10 +52,14 @@ import {
 } from "./domain/session";
 import { loadCatalog, type CatalogStatus } from "./services/catalog";
 const session = useSession();
-const page = ref<"studio" | "catalog" | "history" | "settings">("studio");
+const control = useRoom();
+const page = ref<"studio" | "catalog" | "history" | "settings" | "room">(
+  "studio",
+);
 const nav = [
   { id: "studio", label: "Estúdio", icon: LayoutDashboard },
   { id: "catalog", label: "Repertório", icon: LibraryBig },
+  { id: "room", label: "Sala interativa", icon: Users },
   { id: "history", label: "Histórico", icon: History },
   { id: "settings", label: "Configurações", icon: Settings },
 ] as const;
@@ -70,6 +86,8 @@ const editing = ref<string | null>(null),
   authorized = ref(false),
   formError = ref(""),
   scoreInput = ref("");
+const useAudience = ref(false),
+  discardOpenVote = ref(false);
 const dialog = ref<HTMLDialogElement | null>(null);
 let returnFocus: HTMLElement | null = null;
 let requestId = 0;
@@ -83,6 +101,8 @@ async function refreshCatalog() {
     songs.value = result.songs;
     truncated.value = result.truncated;
     catalogStatus.value = "ready";
+    if (control.room && !control.room.closed)
+      void control.sync(true, songs.value);
   } catch (err) {
     if (request !== requestId) return;
     catalogStatus.value = "error";
@@ -90,8 +110,25 @@ async function refreshCatalog() {
       err instanceof Error ? err.message : "Falha no catálogo.";
   }
 }
-onMounted(refreshCatalog);
+onMounted(() => {
+  void refreshCatalog();
+  control.start();
+});
+onBeforeUnmount(() => control.stop());
+watch(
+  () => JSON.stringify(queueProjection(session.state.entries)),
+  () => {
+    void control.sync();
+  },
+  { flush: "post" },
+);
 function navigate(target: typeof page.value) {
+  if (session.active && target !== "studio") {
+    notice.value =
+      "Encerre ou devolva a apresentação antes de sair do estúdio. Você pode aprovar pedidos e votar aqui.";
+    mobileNav.value = false;
+    return;
+  }
   page.value = target;
   mobileNav.value = false;
 }
@@ -171,18 +208,47 @@ function begin(entry: Entry) {
 function finishDialog() {
   if (!session.active) return;
   scoreInput.value = "";
+  useAudience.value =
+    control.activeBallot?.status === "closed" &&
+    control.activeBallot.score !== null;
+  discardOpenVote.value = false;
   void openModal("finish");
+}
+async function closeVoteForFinish() {
+  if (await control.closeVote()) {
+    useAudience.value =
+      control.activeBallot?.score !== null &&
+      control.activeBallot?.score !== undefined;
+  }
 }
 function finish(skip = false) {
   let score: number | null = null;
-  if (!skip && scoreInput.value !== "") {
+  let evaluation: { source: "audience"; votes: number } | undefined;
+  if (
+    !skip &&
+    control.activeBallot?.status === "open" &&
+    !discardOpenVote.value
+  ) {
+    formError.value =
+      "Encerre a votação ou confirme o descarte da votação aberta.";
+    return;
+  }
+  if (!skip && useAudience.value) {
+    const b = control.activeBallot;
+    if (!b || b.status !== "closed" || b.score === null || !b.count) {
+      formError.value = "Ainda não há uma nota do público encerrada.";
+      return;
+    }
+    score = b.score;
+    evaluation = { source: "audience", votes: b.count };
+  } else if (!skip && scoreInput.value !== "") {
     score = normalizeScore(Number(scoreInput.value));
     if (score === null) {
       formError.value = "Informe uma nota de 0 a 100 ou deixe em branco.";
       return;
     }
   }
-  if (session.finish(score, skip)) {
+  if (session.finish(score, skip, evaluation)) {
     notice.value = skip ? "Apresentação pulada." : "Apresentação encerrada.";
     closeModal();
   }
@@ -214,6 +280,7 @@ const title = computed(
     ({
       studio: "Estúdio",
       catalog: "Repertório",
+      room: "Sala interativa",
       history: "Histórico",
       settings: "Configurações",
     })[page.value],
@@ -278,7 +345,12 @@ const date = (iso: string) =>
         </div>
         <div class="top-actions">
           <span class="status-pill"
-            ><span class="online-dot"></span> Sessão local</span
+            ><span class="online-dot"></span>
+            {{
+              control.room && !control.room.closed
+                ? "Sala interativa"
+                : "Sessão local"
+            }}</span
           ><button class="primary compact" @click="queueModal()">
             <Plus :size="18" /> <span>Adicionar cantor</span>
           </button>
@@ -294,6 +366,7 @@ const date = (iso: string) =>
                   studio: "Organize a fila e conduza a próxima apresentação.",
                   catalog:
                     "Encontre as músicas autorizadas e prepare as apresentações.",
+                  room: "Convide participantes, aprove pedidos e acompanhe a votação.",
                   history: "Revise as rodadas e as notas registradas.",
                   settings: "Configure o ambiente de apresentação.",
                 }[page]
@@ -324,6 +397,79 @@ const date = (iso: string) =>
           </button>
         </div>
         <template v-if="page === 'studio'">
+          <section
+            v-if="control.room && !control.room.closed"
+            class="panel room-strip"
+          >
+            <div class="panel-head">
+              <div class="icon-tile"><Users :size="20" /></div>
+              <div>
+                <h2>{{ control.room.name }}</h2>
+                <p>
+                  {{ control.room.guestCount }} participante(s) ·
+                  {{ control.pending.length }} pedido(s) pendente(s)
+                </p>
+              </div>
+              <button
+                class="secondary"
+                :disabled="!!session.active"
+                @click="navigate('room')"
+              >
+                Gerenciar sala
+              </button>
+            </div>
+            <p v-if="control.error" class="error" role="alert">
+              {{ control.error }}
+            </p>
+            <div
+              v-if="control.pending.length"
+              class="request-list compact-requests"
+            >
+              <article
+                v-for="r in control.pending"
+                :key="r.id"
+                class="request-row"
+              >
+                <div>
+                  <strong>{{ r.singer }}</strong
+                  ><span>{{ r.song.title }}</span>
+                </div>
+                <div class="room-actions">
+                  <button
+                    class="secondary"
+                    :disabled="control.busy"
+                    @click="control.decide(r.id, 'rejected')"
+                  >
+                    Recusar</button
+                  ><button
+                    class="primary"
+                    :disabled="control.busy"
+                    @click="control.decide(r.id, 'approved')"
+                  >
+                    Aprovar
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+          <section v-else-if="!control.room" class="room-invite-strip">
+            <div>
+              <Users :size="20" /><span
+                ><strong>Participe com amigos</strong
+                ><small
+                  >Crie uma sala para receber pedidos e votos pelo
+                  celular.</small
+                ></span
+              >
+            </div>
+            <button
+              class="secondary"
+              :disabled="!!session.active"
+              @click="navigate('room')"
+            >
+              Criar sala
+            </button>
+          </section>
           <div class="stats">
             <div class="stat">
               <span class="stat-icon violet"><ListMusic :size="21" /></span>
@@ -388,6 +534,41 @@ const date = (iso: string) =>
                   @ended="finishDialog"
                   @failed="notice = ''"
                 />
+                <div
+                  v-if="control.room && !control.room.closed"
+                  class="stage-vote"
+                >
+                  <div>
+                    <strong>Votação do público</strong
+                    ><span v-if="control.activeBallot"
+                      >{{ control.activeBallot.count }} voto(s) ·
+                      {{
+                        control.activeBallot.status === "open"
+                          ? "Aberta"
+                          : control.activeBallot.status === "closed"
+                            ? "Encerrada"
+                            : "Cancelada"
+                      }}<template v-if="control.activeBallot.score !== null">
+                        · {{ control.activeBallot.score }} pts</template
+                      ></span
+                    ><span v-else>Abra a votação para os participantes.</span>
+                  </div>
+                  <button
+                    v-if="control.activeBallot?.status === 'open'"
+                    class="secondary"
+                    :disabled="control.busy"
+                    @click="control.closeVote()"
+                  >
+                    <Star :size="17" /> Encerrar votação</button
+                  ><button
+                    v-else-if="control.activeBallot?.status !== 'closed'"
+                    class="primary"
+                    :disabled="control.busy"
+                    @click="control.openVote()"
+                  >
+                    <Star :size="17" /> Abrir votação
+                  </button>
+                </div>
                 <div class="stage-actions">
                   <button
                     class="secondary"
@@ -471,7 +652,11 @@ const date = (iso: string) =>
                     ><small :class="'entry-status ' + entry.status"
                       >{{ statusLabel(entry)
                       }}<template v-if="entry.score !== null">
-                        · {{ entry.score }} pts (manual)</template
+                        · {{ entry.score }} pts ({{
+                          entry.scoreSource === "audience"
+                            ? "público"
+                            : "manual"
+                        }})</template
                       ><template v-else-if="entry.status === 'finished'">
                         · Sem nota</template
                       ></small
@@ -532,6 +717,9 @@ const date = (iso: string) =>
             <MicMonitor />
           </div>
         </template>
+        <template v-else-if="page === 'room'"
+          ><RoomHost :songs="songs"
+        /></template>
         <template v-else-if="page === 'catalog'">
           <section class="panel catalog-panel">
             <div class="catalog-toolbar">
@@ -642,14 +830,14 @@ const date = (iso: string) =>
             <div v-if="ranking(round.entries).length" class="winner">
               <Trophy :size="25" />
               <div>
-                <small>Maior nota manual</small
+                <small>Maior nota registrada</small
                 ><strong
                   >{{ ranking(round.entries)[0]?.singer }} ·
                   {{ ranking(round.entries)[0]?.score }} pts</strong
                 >
               </div>
             </div>
-            <div v-else class="hint">Nenhuma avaliação manual registrada.</div>
+            <div v-else class="hint">Nenhuma avaliação registrada.</div>
             <div
               v-for="entry in round.entries"
               :key="entry.id"
@@ -665,7 +853,12 @@ const date = (iso: string) =>
               </div>
               <span>{{ statusLabel(entry) }}</span
               ><strong>{{
-                entry.score === null ? "Sem nota" : entry.score + " pts"
+                entry.score === null
+                  ? "Sem nota"
+                  : entry.score +
+                    " pts (" +
+                    (entry.scoreSource === "audience" ? "público" : "manual") +
+                    ")"
               }}</strong>
             </div>
           </section>
@@ -707,7 +900,8 @@ const date = (iso: string) =>
               </p>
               <div class="hint">
                 O sistema não calcula afinação nem gera notas aleatórias. A nota
-                manual é opcional. Votação entre celulares será uma fase futura.
+                manual é opcional. Em sala interativa, o anfitrião pode
+                registrar a nota real dos votos encerrados.
               </div>
               <button class="secondary" @click="navigate('catalog')">
                 <LibraryBig :size="17" /> Abrir repertório
@@ -716,7 +910,14 @@ const date = (iso: string) =>
           </div>
         </template>
       </div>
-      <footer>Karaoke Star · Studio 2.0 <span>Fundação local</span></footer>
+      <footer>
+        Karaoke Star · Studio 2.1
+        <span>{{
+          control.room && !control.room.closed
+            ? "Sala interativa"
+            : "Modo local"
+        }}</span>
+      </footer>
     </main>
     <dialog
       ref="dialog"
@@ -803,7 +1004,47 @@ const date = (iso: string) =>
         <div class="hint">
           {{ session.active?.singer }} · {{ session.active?.song?.title }}
         </div>
-        <label class="field"
+        <div
+          v-if="control.activeBallot?.status === 'open'"
+          class="room-confirm"
+        >
+          <p>Votação aberta · {{ control.activeBallot.count }} voto(s).</p>
+          <button
+            type="button"
+            class="secondary"
+            :disabled="control.busy"
+            @click="closeVoteForFinish"
+          >
+            Encerrar votação</button
+          ><label class="check-field"
+            ><input type="checkbox" v-model="discardOpenVote" /> Concluir sem
+            usar a votação aberta (será cancelada na próxima
+            sincronização).</label
+          >
+        </div>
+        <div
+          v-if="control.activeBallot?.status === 'closed'"
+          class="room-confirm"
+        >
+          <p v-if="control.activeBallot.score === null">
+            Votação encerrada sem votos.
+          </p>
+          <label v-else class="check-field"
+            ><input type="checkbox" v-model="useAudience" /> Registrar nota do
+            público: {{ control.activeBallot.score }} pts ({{
+              control.activeBallot.count
+            }}
+            voto(s))</label
+          >
+        </div>
+        <p
+          v-if="control.error && control.activeBallot"
+          class="error"
+          role="alert"
+        >
+          {{ control.error }}
+        </p>
+        <label v-if="!useAudience" class="field"
           >Nota manual (opcional, 0–100)<input
             type="number"
             min="0"
@@ -813,8 +1054,8 @@ const date = (iso: string) =>
             placeholder="Sem nota"
         /></label>
         <p class="hint">
-          Sem uma nota registrada pelo anfitrião, a apresentação será encerrada
-          sem pontuação.
+          A nota manual e a nota do público são identificadas separadamente. Sem
+          avaliação, o resultado permanece sem nota.
         </p>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">

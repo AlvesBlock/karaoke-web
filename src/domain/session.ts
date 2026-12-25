@@ -6,6 +6,8 @@ export type Entry = {
   song: Song | null;
   status: Status;
   score: number | null;
+  scoreSource?: "manual" | "audience";
+  voteCount?: number;
   legacyTitle?: string;
 };
 export type Round = {
@@ -102,6 +104,7 @@ export function finishEntry(
   session: Session,
   score: number | null,
   skip = false,
+  evaluation?: { source: "audience"; votes: number },
 ) {
   const entry = session.entries.find(
     (e) => e.id === session.activeId && e.status === "performing",
@@ -110,6 +113,16 @@ export function finishEntry(
     return false;
   entry.status = skip ? "skipped" : "finished";
   entry.score = skip ? null : normalizeScore(score);
+  entry.scoreSource =
+    entry.score === null
+      ? undefined
+      : evaluation?.source === "audience" &&
+          Number.isInteger(evaluation.votes) &&
+          evaluation.votes > 0
+        ? "audience"
+        : "manual";
+  entry.voteCount =
+    entry.scoreSource === "audience" ? evaluation?.votes : undefined;
   session.activeId = null;
   return true;
 }
@@ -195,6 +208,13 @@ function normalizeEntry(value: unknown): Entry | null {
     song,
     status,
     score: status === "finished" ? normalizeScore(e.score) : null,
+    ...(status === "finished" && normalizeScore(e.score) !== null
+      ? e.scoreSource === "audience" &&
+        Number.isInteger(e.voteCount) &&
+        e.voteCount! > 0
+        ? { scoreSource: "audience" as const, voteCount: e.voteCount }
+        : { scoreSource: "manual" as const }
+      : {}),
     ...(typeof e.legacyTitle === "string"
       ? { legacyTitle: cleanTitle(e.legacyTitle) }
       : {}),
