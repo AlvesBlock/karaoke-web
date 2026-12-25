@@ -84,8 +84,55 @@ function projection(s, origin) {
             ? b.status
             : "closed",
           score: b.score === null ? null : number(b.score, 0, 100),
+          reactions: Math.floor(number(b.reactions, 0, 300)),
+          recent: list(b.recent)
+            .filter(
+              (r) =>
+                r &&
+                uuid.test(r.id ?? "") &&
+                ["like", "happy", "clap", "heart", "fire"].includes(r.kind),
+            )
+            .slice(-12)
+            .map((r) => ({ id: r.id, kind: r.kind })),
         }
       : null,
+    celebration:
+      s.celebration && idPattern.test(s.celebration.id ?? "")
+        ? {
+            id: clean(s.celebration.id, 100),
+            singer: clean(s.celebration.singer, 80),
+            score:
+              s.celebration.score === null
+                ? null
+                : number(s.celebration.score, 0, 100),
+            source: [
+              "manual",
+              "audience",
+              "technical",
+              "hybrid",
+              "interactive",
+            ].includes(s.celebration.source)
+              ? s.celebration.source
+              : null,
+            position:
+              s.celebration.position === null
+                ? null
+                : Math.floor(number(s.celebration.position, 1, 200)),
+            ranking: list(s.celebration.ranking)
+              .slice(0, 3)
+              .map((v) => ({
+                singer: clean(v?.singer, 80),
+                score: number(v?.score, 0, 100),
+                position: Math.floor(number(v?.position, 1, 200)),
+              })),
+            components: list(s.celebration.components)
+              .slice(0, 3)
+              .map((v) => ({
+                label: clean(v?.label, 40),
+                score: number(v?.score, 0, 100),
+              })),
+          }
+        : null,
     podium: p
       ? {
           round: clean(p.round, 100),
@@ -99,9 +146,13 @@ function projection(s, origin) {
               singer: clean(v?.singer, 80),
               score: number(v?.score, 0, 100),
               position: Math.floor(number(v?.position, 1, 1000)),
-              source: ["manual", "audience", "technical", "hybrid"].includes(
-                v?.source,
-              )
+              source: [
+                "manual",
+                "audience",
+                "technical",
+                "hybrid",
+                "interactive",
+              ].includes(v?.source)
                 ? v.source
                 : "manual",
               votes: Math.floor(number(v?.votes, 0, 10000)),
@@ -132,7 +183,18 @@ function live(at, now) {
 function disarm(record) {
   record.commands = [];
   record.player = null;
+  record.playerTiming = null;
   record.ended = null;
+}
+function timing(record, now) {
+  const t = record.playerTiming;
+  if (!t || now < t.at || now - t.at > 2400) return null;
+  return {
+    sampleId: t.at,
+    ageMs: now - t.at + t.sampleAgeMs,
+    screenRttMs: t.screenRttMs,
+    ack: t.ack,
+  };
 }
 function view(record, role, now) {
   const connected =
@@ -148,6 +210,7 @@ function view(record, role, now) {
         }
       : {
           player: connected ? record.player : null,
+          timing: connected ? timing(record, now) : null,
           ended: connected ? record.ended : null,
           accepted: record.accepted,
         }),
@@ -188,6 +251,7 @@ export function createRemoteStageHandler({ store, clock = Date.now }) {
           commands: [],
           accepted: 0,
           player: null,
+          playerTiming: null,
           ended: null,
           closed: false,
         };
@@ -295,7 +359,25 @@ export function createRemoteStageHandler({ store, clock = Date.now }) {
               b.entryId === r.snapshot?.active?.id
             ) {
               r.player = telemetry(b.player);
+              const age = b.sampleAgeMs,
+                rtt = b.screenRttMs;
+              r.playerTiming =
+                r.player?.ready &&
+                typeof age === "number" &&
+                Number.isFinite(age) &&
+                age >= 0 &&
+                age <= 350 &&
+                typeof rtt === "number" &&
+                Number.isFinite(rtt) &&
+                rtt >= 0 &&
+                rtt <= 350 &&
+                Number.isSafeInteger(b.ack) &&
+                b.ack >= 0 &&
+                b.ack <= r.accepted
+                  ? { at: now, sampleAgeMs: age, screenRttMs: rtt, ack: b.ack }
+                  : null;
               if (b.ended === true) r.ended = b.entryId;
+              else if (r.player?.playing) r.ended = null;
             }
           } else fail(403, "Ação não autorizada para este dispositivo.");
         }

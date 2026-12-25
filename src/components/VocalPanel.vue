@@ -13,6 +13,8 @@ const props = defineProps<{
 }>();
 const {
   enabled,
+  ambientMode,
+  sync,
   pending,
   error,
   storageError,
@@ -172,8 +174,14 @@ function saveSettings() {
     <div class="panel-head">
       <div class="icon-tile"><AudioLines :size="21" /></div>
       <div>
-        <h3>Avaliação vocal</h3>
-        <p>Microfone convencional · Pitchy local</p>
+        <h3>{{ ambientMode ? "Análise do ambiente" : "Avaliação vocal" }}</h3>
+        <p>
+          {{
+            ambientMode
+              ? "Microfone do celular · processamento local"
+              : "Microfone convencional · Pitchy local"
+          }}
+        </p>
       </div>
       <span class="status-pill" :class="{ live: enabled }">{{
         enabled ? "Ativo" : "Desligado"
@@ -210,9 +218,26 @@ function saveSettings() {
         ><strong>{{ hz === null ? "—" : clarity + "%" }}</strong>
       </div>
     </div>
-    <p class="hint">
+    <p v-if="ambientMode" class="hint">
+      O celular capta o som da TV, do microfone amplificado e do ambiente.
+      Posicione-o próximo do cantor, longe da caixa. A análise não isola a voz e
+      pode detectar o acompanhamento. Nada é gravado ou enviado. A estimativa é
+      auxiliar; a nota oficial continua manual ou do público.
+    </p>
+    <p v-else class="hint">
       A voz não é gravada, enviada ou reproduzida. Use a saída isolada do
       microfone, sem a música de fundo, e amplifique pela mesa ou caixa de som.
+    </p>
+    <p v-if="ambientMode" class="ambient-sync" role="status">
+      {{
+        sync
+          ? sync.playing
+            ? "Relógio da TV estimado · incerteza ~" +
+              sync.uncertaintyMs +
+              " ms"
+            : "TV pausada · pronta para sincronizar"
+          : "Aguardando telemetria confiável da TV; comparação temporal indisponível."
+      }}
     </p>
     <label v-if="devices.length" class="field"
       >Dispositivo de entrada
@@ -234,7 +259,9 @@ function saveSettings() {
             ? "Aguardando permissão…"
             : enabled
               ? "Desligar monitoramento"
-              : "Testar microfone"
+              : ambientMode
+                ? "Ativar microfone do celular"
+                : "Testar microfone"
         }}
       </button>
       <button
@@ -249,7 +276,9 @@ function saveSettings() {
     <p class="hint">
       {{
         threshold === null
-          ? "Calibre em silêncio com a música pausada para habilitar a nota técnica."
+          ? ambientMode
+            ? "Calibre em silêncio com a TV e o microfone amplificado pausados."
+            : "Calibre em silêncio com a música pausada para habilitar a nota técnica."
           : "Calibrado · limiar " + threshold.toFixed(1) + " dBFS"
       }}
     </p>
@@ -262,13 +291,16 @@ function saveSettings() {
             : "Sem referência melódica"
       }}</strong>
       <p class="hint" v-if="!reference">
-        Sem referência sincronizada, somente frequência e afinação instantânea;
-        nenhuma nota técnica é gerada.
+        {{
+          ambientMode
+            ? "Sem referência sincronizada, exibimos somente frequência dominante, clareza e intensidade. Nenhuma pontuação é inventada."
+            : "Sem referência sincronizada, somente frequência e afinação instantânea; nenhuma nota técnica é gerada."
+        }}
       </p>
       <template v-else>
         <p class="hint">
           Cobertura: {{ report?.coverage ?? 0 }}% · mínimo 80% das notas e 1 s
-          de voz detectada.
+          de {{ ambientMode ? "som tonal detectado" : "voz detectada" }}.
         </p>
         <progress
           :value="report?.coverage ?? 0"
@@ -287,11 +319,19 @@ function saveSettings() {
           </div>
         </div>
         <p v-if="report?.result" class="vocal-score">
-          Nota técnica disponível:
+          {{
+            ambientMode
+              ? "Estimativa acústica auxiliar:"
+              : "Nota técnica disponível:"
+          }}
           <strong>{{ report.result.score }} pts</strong>
         </p>
         <p v-else class="hint">
-          Nota técnica indisponível: aguardando amostras suficientes.
+          {{
+            ambientMode
+              ? "Estimativa indisponível: aguardando amostras sincronizadas suficientes."
+              : "Nota técnica indisponível: aguardando amostras suficientes."
+          }}
         </p>
         <button class="plain full" :disabled="playing" @click="vocal.reset()">
           Reiniciar medição
@@ -413,8 +453,11 @@ function saveSettings() {
           :disabled="playing"
       /></label>
       <p class="hint">
-        Positivo compensa atraso da captura. Ajuste pela latência real do seu
-        equipamento.
+        {{
+          ambientMode
+            ? "Perfil separado do modo local. Positivo compensa o atraso acústico da TV/caixa e da captura; ajuste com uma referência autorizada."
+            : "Positivo compensa atraso da captura. Ajuste pela latência real do equipamento."
+        }}
       </p>
       <button class="secondary full" :disabled="playing" @click="saveSettings">
         Salvar configuração

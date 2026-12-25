@@ -10,6 +10,12 @@ import {
   Users,
 } from "lucide-vue-next";
 import QRCode from "qrcode";
+import {
+  REACTIONS,
+  celebrationStyle,
+  type ReactionEvent,
+} from "./domain/experience";
+import { SOURCE_LABEL } from "./domain/arena";
 import { useRemoteTv } from "./services/remote-stage";
 import StagePlayer from "./components/StagePlayer.vue";
 import {
@@ -49,14 +55,60 @@ const performance = computed(() =>
 const tvPresentation = computed(
   () => remoteTv && !!performance.value?.videoId && !tvEnded.value,
 );
+const voteRail = computed(
+  () =>
+    tvPresentation.value &&
+    snapshot.value?.ballot?.status === "open" &&
+    !!qr.value,
+);
+const receipts = ref<ReactionEvent[]>([]);
+const seen = new Set<string>();
+watch(
+  () => performance.value?.id,
+  () => {
+    seen.clear();
+    receipts.value = [];
+  },
+);
+watch(
+  () => snapshot.value?.ballot?.recent,
+  (events) => {
+    for (const r of events ?? [])
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        receipts.value = [...receipts.value, r].slice(-5);
+      }
+  },
+);
+const reactionEmoji = (kind: string) =>
+  REACTIONS.find((r) => r.kind === kind)?.emoji ?? "";
+const dismissedResult = ref("");
+const result = computed(() =>
+  remoteTv &&
+  !performance.value &&
+  snapshot.value?.celebration?.id !== dismissedResult.value
+    ? (snapshot.value?.celebration ?? null)
+    : null,
+);
+let resultTimer: number | undefined;
+watch(
+  () => result.value?.id,
+  (id) => {
+    if (resultTimer !== undefined) clearTimeout(resultTimer);
+    if (id)
+      resultTimer = window.setTimeout(() => {
+        dismissedResult.value = id;
+      }, 15000);
+  },
+);
 const invite = computed(() => (connected.value ? snapshot.value?.invite : ""));
 watch(invite, async (link) => {
   qr.value = "";
   if (link)
     try {
       const data = await QRCode.toDataURL(link, {
-        width: 256,
-        margin: 2,
+        width: 512,
+        margin: 3,
         errorCorrectionLevel: "M",
       });
       if (invite.value === link) qr.value = data;
@@ -148,6 +200,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   goodbye();
+  if (resultTimer !== undefined) clearTimeout(resultTimer);
   channel?.close();
   if (timer !== undefined) clearInterval(timer);
   window.removeEventListener("pagehide", goodbye);
@@ -162,10 +215,11 @@ onBeforeUnmount(() => {
         'smart-tv': remoteTv,
         'smart-tv--pairing': remoteTv && !connected,
         'smart-tv--presentation': tvPresentation,
+        'smart-tv--result': !!result,
       },
     ]"
   >
-    <header v-show="!tvPresentation" class="screen-header">
+    <header v-show="!tvPresentation && !result" class="screen-header">
       <div class="screen-brand">
         <span class="brand-mark"><Mic :size="26" /></span>
         <div>
@@ -249,6 +303,7 @@ onBeforeUnmount(() => {
         v-if="performance?.videoId"
         v-show="!remoteTv || !tvEnded"
         class="screen-performance"
+        :class="{ 'screen-performance--vote': voteRail }"
       >
         <div v-if="!remoteTv" class="screen-performer">
           <span>NO PALCO</span>
@@ -267,6 +322,21 @@ onBeforeUnmount(() => {
           @state="playerState"
           @ended="ended"
         />
+        <aside v-if="voteRail" class="tv-vote-rail">
+          <Star :size="24" />
+          <h2>Vote no cantor</h2>
+          <p>Escaneie para votar e reagir.</p>
+          <a :href="invite" aria-label="Abrir votação pelo celular"
+            ><img :src="qr" alt="QR Code para votar e reagir"
+          /></a>
+          <strong>{{ snapshot.ballot?.count ?? 0 }} voto(s)</strong>
+          <span>{{ snapshot.ballot?.reactions ?? 0 }} reações</span>
+          <div class="tv-reactions" aria-label="Reações recentes">
+            <span v-for="r in receipts" :key="r.id" class="tv-reaction">{{
+              reactionEmoji(r.kind)
+            }}</span>
+          </div>
+        </aside>
         <div
           v-if="!remoteTv && snapshot.ballot?.status === 'open'"
           class="screen-vote"
@@ -287,6 +357,58 @@ onBeforeUnmount(() => {
         <div v-if="snapshot.ballot?.status === 'open'" class="screen-vote">
           <Star :size="24" /> Votação aberta ·
           {{ snapshot.ballot.count }} voto(s)
+        </div>
+      </section>
+      <section
+        v-else-if="result"
+        class="tv-result"
+        :class="'result-' + celebrationStyle(result.score)"
+        :key="result.id"
+      >
+        <div class="result-confetti" aria-hidden="true">
+          <i
+            v-for="n in 36"
+            :key="n"
+            :style="{
+              left: ((n * 37) % 100) + '%',
+              animationDelay: (n % 12) * 0.12 + 's',
+              background: ['#ffd76d', '#b9a4ff', '#65dcb0', '#fb88b9'][n % 4],
+            }"
+          ></i>
+        </div>
+        <div class="result-content">
+          <span class="screen-kicker">RESULTADO DA APRESENTAÇÃO</span>
+          <h1>{{ result.singer }}</h1>
+          <Trophy
+            v-if="result.score !== null"
+            class="result-trophy"
+            :size="64"
+          />
+          <div v-if="result.score !== null" class="result-score">
+            {{ result.score.toLocaleString("pt-BR") }} <small>pts</small>
+          </div>
+          <h2 v-else>Obrigado por cantar!</h2>
+          <p v-if="result.source">
+            {{ SOURCE_LABEL[result.source] }} ·
+            {{
+              result.position !== null
+                ? result.position + "º lugar"
+                : "fora da classificação"
+            }}
+          </p>
+          <p v-else>Sem nota registrada</p>
+          <div v-if="result.components.length" class="result-parts">
+            <span v-for="c in result.components" :key="c.label"
+              >{{ c.label }} · {{ c.score }} pts</span
+            >
+          </div>
+          <div v-if="result.ranking.length" class="result-ranking">
+            <h3>Classificação atual</h3>
+            <div v-for="(r, i) in result.ranking" :key="i">
+              <strong>{{ r.position }}º {{ r.singer }}</strong
+              ><span>{{ r.score }} pts</span>
+            </div>
+          </div>
         </div>
       </section>
       <section
@@ -320,7 +442,9 @@ onBeforeUnmount(() => {
                   ? "Nota técnica"
                   : item.source === "hybrid"
                     ? "Nota híbrida · " + item.votes + " voto(s)"
-                    : "Nota manual"
+                    : item.source === "interactive"
+                      ? "Nota interativa"
+                      : "Nota manual"
             }}</span>
             <span v-if="item.awards?.length" class="screen-awards">{{
               item.awards.join(" · ")
@@ -342,7 +466,7 @@ onBeforeUnmount(() => {
           {{ snapshot.next[0]?.title ?? "Escolha sua música e entre na fila." }}
         </p>
       </section>
-      <footer v-show="!tvPresentation" class="screen-footer">
+      <footer v-show="!tvPresentation && !result" class="screen-footer">
         <div v-if="snapshot.next.length" class="screen-next">
           <span>NA FILA</span>
           <div v-for="(entry, i) in snapshot.next.slice(0, 3)" :key="entry.id">

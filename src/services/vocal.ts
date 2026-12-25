@@ -11,6 +11,7 @@ import {
   type Weights,
 } from "../domain/vocal";
 import type { PlayerState } from "./stage";
+import { createAmbientAligner, type AmbientAnchor } from "../domain/ambient";
 const KEY = "karaoke-star:vocal:v1";
 type SavedReference = {
   id: string;
@@ -20,12 +21,18 @@ type SavedReference = {
 function load() {
   const refs: Record<string, SavedReference> = Object.create(null);
   let weights = { ...DEFAULT_WEIGHTS },
-    latency = 0;
+    latency = 0,
+    ambientLatency = 0;
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     if (validWeights(raw.weights)) weights = raw.weights;
     if (Number.isFinite(raw.latency) && Math.abs(raw.latency) <= 1000)
       latency = raw.latency;
+    if (
+      Number.isFinite(raw.ambientLatency) &&
+      Math.abs(raw.ambientLatency) <= 1000
+    )
+      ambientLatency = raw.ambientLatency;
     for (const item of Array.isArray(raw.references)
       ? raw.references.slice(0, 100)
       : []) {
@@ -45,17 +52,25 @@ function load() {
       } catch {}
     }
   } catch {}
-  return { refs, weights, latency };
+  return { refs, weights, latency, ambientLatency };
 }
 export function useVocal(
   active: Ref<{ id: string; videoId: string } | null>,
   clock: Ref<PlayerState>,
   frozen: Ref<boolean>,
+  remote?: { mode: Ref<boolean>; anchor: Ref<AmbientAnchor | null> },
 ) {
   const initial = load();
   const references = ref(initial.refs),
     weights = ref<Weights>(initial.weights),
-    latencyMs = ref(initial.latency);
+    directLatency = ref(initial.latency),
+    ambientLatency = ref(initial.ambientLatency);
+  const ambientMode = computed(() => remote?.mode.value ?? false);
+  const latencyMs = computed(() =>
+    ambientMode.value ? ambientLatency.value : directLatency.value,
+  );
+  const aligner = createAmbientAligner();
+  const sync = computed(() => remote?.anchor.value ?? null);
   const enabled = ref(false),
     pending = ref(false),
     error = ref(""),
@@ -91,7 +106,8 @@ export function useVocal(
         JSON.stringify({
           references: Object.values(references.value),
           weights: weights.value,
-          latency: latencyMs.value,
+          latency: directLatency.value,
+          ambientLatency: ambientLatency.value,
         }),
       );
       storageError.value = false;
@@ -100,15 +116,59 @@ export function useVocal(
     }
   }
   function reset() {
+    aligner.reset();
     scorer = reference.value ? createScorer(reference.value.reference) : null;
     report.value = null;
   }
-  watch([() => active.value?.id, reference, weights, latencyMs], reset, {
-    immediate: true,
+  watch(
+    [() => active.value?.id, reference, weights, latencyMs, ambientMode],
+    reset,
+    {
+      immediate: true,
+      deep: true,
+      flush: "sync",
+    },
+  );
+  watch([references, weights, directLatency, ambientLatency], persist, {
     deep: true,
-    flush: "sync",
   });
-  watch([references, weights, latencyMs], persist, { deep: true });
+  function evaluate() {
+    if (!scorer || !reference.value) return;
+    report.value = scorer.evaluate(
+      weights.value,
+      latencyMs.value,
+      reference.value.offsetMs,
+      reference.value.id,
+    );
+  }
+  watch(
+    sync,
+    (anchor) => {
+      if (
+        !ambientMode.value ||
+        !enabled.value ||
+        threshold.value === null ||
+        calibrating.value ||
+        frozen.value ||
+        !scorer ||
+        !reference.value ||
+        !stream ||
+        stream
+          .getAudioTracks()
+          .some((t) => t.muted || !t.enabled || t.readyState !== "live")
+      ) {
+        aligner.reset();
+        return;
+      }
+      const offset = reference.value.offsetMs / 1000;
+      aligner.update(anchor, (time, note) => scorer?.add(time - offset, note));
+      if (anchor) evaluate();
+    },
+    { flush: "sync" },
+  );
+  watch(frozen, (value) => {
+    if (value) aligner.reset();
+  });
   function putReference(raw: unknown, offsetMs: number) {
     const parsed = parseReference(raw);
     if (!Number.isFinite(offsetMs) || Math.abs(offsetMs) > 30000)
@@ -137,10 +197,12 @@ export function useVocal(
         "Os pesos inteiros devem somar 100; latência de ±1000 ms.",
       );
     weights.value = { ...w };
-    latencyMs.value = latency;
+    if (ambientMode.value) ambientLatency.value = latency;
+    else directLatency.value = latency;
   }
   function stop() {
     generation++;
+    aligner.reset();
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
     source?.disconnect();
@@ -264,19 +326,17 @@ export function useVocal(
             .some((t) => t.muted || !t.enabled || t.readyState !== "live")
         )
           return;
-        const time = playbackTime(
-          clock.value,
-          Date.now(),
-          latencyMs.value + (samples.length / audio.sampleRate) * 500,
-        );
+        const analysisDelay =
+          latencyMs.value + (samples.length / audio.sampleRate) * 500;
+        if (ambientMode.value) {
+          // Capture dominant pitch only, compare later when consecutive TV samples bracket it.
+          aligner.add(Date.now() - analysisDelay, midi.value);
+          return;
+        }
+        const time = playbackTime(clock.value, Date.now(), analysisDelay);
         if (time === null) return;
         scorer.add(time - reference.value.offsetMs / 1000, midi.value);
-        report.value = scorer.evaluate(
-          weights.value,
-          latencyMs.value,
-          reference.value.offsetMs,
-          reference.value.id,
-        );
+        evaluate();
       }
       timer = window.setInterval(tick, 60);
       try {
@@ -302,12 +362,19 @@ export function useVocal(
     calibrating.value = true;
     error.value = "";
   }
+  function onVisibility() {
+    if (ambientMode.value && document.hidden) stop();
+  }
+  document.addEventListener("visibilitychange", onVisibility);
   onBeforeUnmount(() => {
+    document.removeEventListener("visibilitychange", onVisibility);
     disposed = true;
     stop();
   });
   return {
     references,
+    ambientMode,
+    sync,
     reference,
     weights,
     latencyMs,

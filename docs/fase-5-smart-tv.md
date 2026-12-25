@@ -19,7 +19,10 @@
 - A projeção contém somente identidade, músicas/nomes necessários, fila curta, votação e pódio; não contém chave de catálogo, credenciais de sala, áudio ou referência MIDI. QR de convidados validado como link do mesmo domínio. Nenhum cache de chamadas da API.
 - A fila, regras, histórico e catálogo do anfitrião continuam locais no celular. Não migra ou sincroniza o histórico do computador com outro navegador. Não trocar de navegador durante o evento.
 
-## Pontuação
+## Pontuação da versão 2.4
+
+**Atualização:** a versão 2.5 oferece análise acústica auxiliar e resultado interativo (ver [fase 6](fase-6-evento-tv.md)). A nota técnica isolada/híbrida oficial continua restrita ao modo local.
+
 
 O relógio reportado pela TV via internet não é apropriado à avaliação vocal com a precisão necessária. O painel vocal e o uso de nota técnica/híbrida ficam indisponíveis no modo Smart TV. Competições com regra técnica/híbrida não podem iniciar via TV; operação local mantém o motor vocal da 2.2.1 plenamente disponível. Notas manuais, do público, Arena e pódio continuam funcionando.
 
@@ -42,6 +45,6 @@ O relógio reportado pela TV via internet não é apropriado à avaliação voca
 - O modo Smart TV ocupa todo o viewport durante a apresentação, sem o limite anterior de 48vh. Somente o modo remoto muda; o estúdio e o telão local mantêm seus controles.
 - A entrada em tela cheia nativa é solicitada com o clique em **Iniciar modo TV**, quando o navegador permite. Em navegadores sem suporte, o player preenche a área útil do navegador por CSS; a barra/sistema da TV depende do fabricante.
 - O iframe oficial continua com seus controles e preserva a proporção do conteúdo (barras pretas quando necessárias). Não há zoom ou recorte. Os controles personalizados são ocultados durante a reprodução; nos estados preparado/pausado e em bloqueio de autoplay, o botão Reproduzir na TV permanece disponível.
-- Ao terminar naturalmente, a interface retorna ao painel de avaliação, mantendo o player montado para um eventual reinício pelo anfitrião. A fila, o QR Code público e a votação continuam ativos; durante a música o QR é ocultado para não cobrir o vídeo, reaparecendo no painel quando a música termina.
+- Ao terminar naturalmente, a interface retorna ao painel de avaliação, mantendo o player montado para um eventual reinício pelo anfitrião. A fila, o QR Code público e a votação continuam ativos; durante a música, na 2.4.1, o QR era ocultado; na 2.5 a votação aberta reserva uma coluna lateral sem sobrepor o vídeo.
 - A tela de pareamento usa layout horizontal em telas paisagem e QR de maior resolução, evitando o corte dos botões em resoluções típicas de televisão.
 - Homologação física: conferir tela inteira durante a reprodução e após pausa, vídeo com proporção diferente de 16:9, início manual se necessário, fim natural, retorno à fila/pódio, QR legível e ausência de rolagem. O teste automatizado utiliza player fictício; não testa suporte nativo de Fullscreen API de cada modelo.

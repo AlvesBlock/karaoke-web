@@ -57,7 +57,14 @@ export const useRoom = defineStore("room", () => {
       room.value.revision > view.revision
     )
       return;
+    const opened =
+      view.ballot?.status === "open" && room.value?.ballot?.status !== "open";
     room.value = view;
+    if (opened && running && timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      schedule();
+    }
     connection.value = "online";
     for (const r of view.requests)
       if (r.status === "approved" && !imported.has(r.id)) {
@@ -114,7 +121,7 @@ export const useRoom = defineStore("room", () => {
       document.hidden
         ? 30000
         : room.value?.ballot?.status === "open"
-          ? 5000
+          ? 2000
           : 10000,
     );
   }

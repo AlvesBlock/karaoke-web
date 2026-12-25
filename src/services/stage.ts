@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
+import type { ReactionEvent } from "../domain/experience";
 import { ranking, type Entry, type ScoreSource } from "../domain/session";
 import {
   buildArena,
@@ -27,13 +28,29 @@ export type Standing = {
   votes?: number;
   awards?: Award[];
 };
+export type Celebration = {
+  id: string;
+  singer: string;
+  score: number | null;
+  source: ScoreSource | null;
+  position: number | null;
+  ranking: { singer: string; score: number; position: number }[];
+  components: { label: string; score: number }[];
+};
 export type StageSnapshot = {
   identity: EventIdentity;
   round: string;
   active: StageEntry | null;
   next: StageEntry[];
   invite: string;
-  ballot: { count: number; status: string; score: number | null } | null;
+  ballot: {
+    count: number;
+    status: string;
+    score: number | null;
+    reactions?: number;
+    recent?: ReactionEvent[];
+  } | null;
+  celebration?: Celebration | null;
   competition?: string;
   podium: {
     round: string;

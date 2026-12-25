@@ -15,6 +15,7 @@ import {
   STORAGE_KEY,
   type Song,
   type Evaluation,
+  type Entry,
 } from "../domain/session";
 export const useSession = defineStore("session", () => {
   const persistenceError = ref(false);
@@ -88,8 +89,12 @@ export const useSession = defineStore("session", () => {
     remove,
     configureRound: (policy: RoundPolicy) => configureRound(state, policy),
     begin: (id: string) => beginEntry(state, id),
-    finish: (score: number | null, skip = false, evaluation?: Evaluation) =>
-      finishEntry(state, score, skip, evaluation),
+    finish: (
+      score: number | null,
+      skip = false,
+      evaluation?: Evaluation,
+      ambient?: Entry["ambient"],
+    ) => finishEntry(state, score, skip, evaluation, ambient),
     cancel: () => cancelEntry(state),
     move: (id: string, delta: -1 | 1) => moveEntry(state, id, delta),
     archive: () => closeRound(state, crypto.randomUUID(), new Date()),

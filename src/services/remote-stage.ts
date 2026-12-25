@@ -14,6 +14,11 @@ import {
   type StageSnapshot,
 } from "./stage";
 import QRCode from "qrcode";
+import {
+  ambientAnchor,
+  type AmbientAnchor,
+  type RemoteTiming,
+} from "../domain/ambient";
 
 type Ticket = { id: string; secret: string };
 type WireCommand = PlayerCommand & { entryId: string };
@@ -26,6 +31,7 @@ type Reply = {
   player?: PlayerState | null;
   ended?: string | null;
   accepted?: number;
+  timing?: RemoteTiming | null;
 };
 const TOKEN = /^[0-9a-f]{64}$/;
 const MAX_SILENCE = 12000;
@@ -101,7 +107,8 @@ export function useRemoteStageHost(
     connected = ref(false),
     busy = ref(false),
     error = ref(""),
-    player = ref<PlayerState>(idlePlayer());
+    player = ref<PlayerState>(idlePlayer()),
+    anchor = ref<AmbientAnchor | null>(null);
   const pending = ref(readTvInvite());
   let ticket: Ticket | null = null,
     timer: number | undefined,
@@ -112,11 +119,13 @@ export function useRemoteStageHost(
     lastActive = "";
   let commands: WireCommand[] = [];
   let needsReset = false;
+  let requiredAck = 0;
   let claimTicket: Ticket | null = null;
   function lost() {
     needsReset = true;
     connected.value = false;
     player.value = idlePlayer();
+    anchor.value = null;
     commands = [];
   }
   function reset() {
@@ -147,6 +156,7 @@ export function useRemoteStageHost(
     const active = snapshot.value.active?.id ?? "";
     const batch = commands.slice(0, 32);
     const resetRequested = needsReset;
+    const start = performance.now();
     try {
       const result = await call(current, "hostSync", {
         snapshot: snapshot.value,
@@ -163,6 +173,14 @@ export function useRemoteStageHost(
       if (!connected.value) lost();
       else if (active === (snapshot.value.active?.id ?? "")) {
         player.value = result.player ?? idlePlayer();
+        anchor.value = ambientAnchor(
+          result.player,
+          result.timing,
+          Date.now(),
+          performance.now() - start,
+          requiredAck,
+        );
+        if (result.player?.playing && !result.ended) lastEnded = "";
         if (result.ended && result.ended === active && lastEnded !== active) {
           lastEnded = active;
           onEnded();
@@ -200,6 +218,8 @@ export function useRemoteStageHost(
       claimTicket = null;
       needsReset = false;
       seq = 0;
+      requiredAck = 0;
+      anchor.value = null;
       lastOk = Date.now();
       lastEnded = "";
       lastActive = "";
@@ -235,6 +255,10 @@ export function useRemoteStageHost(
       return;
     }
     commands.push({ seq: ++seq, entryId, action, value });
+    if (action !== "volume") {
+      requiredAck = seq;
+      anchor.value = null;
+    }
     void poll();
   }
   watch(
@@ -245,6 +269,7 @@ export function useRemoteStageHost(
         lastEnded = "";
         commands = [];
         player.value = idlePlayer();
+        anchor.value = null;
       }
     },
     { flush: "sync" },
@@ -258,6 +283,7 @@ export function useRemoteStageHost(
     busy,
     error,
     player,
+    anchor,
     pending,
     cancelInvite,
     pair,
@@ -281,7 +307,8 @@ export function useRemoteTv(
     timer: number | undefined,
     running = false,
     lastOk = 0,
-    ack = 0;
+    ack = 0,
+    screenRttMs: number | null = null;
   let currentEntry = "",
     state: PlayerState | null = null,
     ended = false,
@@ -313,14 +340,21 @@ export function useRemoteTv(
     if (running) return;
     running = true;
     try {
+      const startedAt = performance.now();
+      const sampleAgeMs = state?.sampledAt
+        ? Date.now() - state.sampledAt
+        : null;
       const reply = await call(current, "screenSync", {
         entryId: currentEntry,
         player: state,
         ended,
         ack,
         reset: needsReset,
+        sampleAgeMs,
+        screenRttMs,
       });
       if (ticket !== current) return;
+      screenRttMs = performance.now() - startedAt;
       lastOk = Date.now();
       needsReset = false;
       paired.value = reply.paired;
@@ -382,6 +416,7 @@ export function useRemoteTv(
       needsReset = false;
       lastOk = Date.now();
       ack = 0;
+      screenRttMs = null;
       started.value = true;
       const url = new URL("/", location.origin);
       url.searchParams.set("parear", current.id);
@@ -403,7 +438,10 @@ export function useRemoteTv(
     }
   }
   function playerState(value: PlayerState) {
-    if (currentEntry && connected.value) state = value;
+    if (currentEntry && connected.value) {
+      state = value;
+      if (value.playing) ended = false;
+    }
   }
   function playerEnded() {
     if (currentEntry && connected.value) ended = true;

@@ -1,12 +1,14 @@
 import { test, expect } from "@playwright/test";
 import { createRemoteStageHandler } from "../../server/remote-stage.mjs";
+import { createRoomHandler } from "../../server/room-service.mjs";
 import { MemoryStore } from "../fixtures/memory-store.js";
 test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela inteira, bloqueio de autoplay, fim natural, pódio e desconexão", async ({
   browser,
 }) => {
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   const phone = await browser.newContext(),
-    tv = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    tv = await browser.newContext({ viewport: { width: 1280, height: 720 } }),
+    guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
   // Simulate a TV browser without native fullscreen support. The CSS layout
   // must still fill the available viewport after a rejected request.
   await tv.addInitScript(() => {
@@ -16,7 +18,23 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     };
   });
   const handler = createRemoteStageHandler({ store: new MemoryStore() });
-  for (const ctx of [phone, tv]) {
+  const roomHandler = createRoomHandler({ store: new MemoryStore() });
+  for (const ctx of [phone, tv, guest]) {
+    await ctx.route("**/.netlify/functions/rooms", async (route) => {
+      const req = route.request();
+      const response = await roomHandler(
+        new Request(req.url(), {
+          method: req.method(),
+          headers: req.headers(),
+          body: req.postData(),
+        }),
+      );
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    });
     await ctx.route("**/.netlify/functions/remote-stage", async (route) => {
       const req = route.request();
       const response = await handler(
@@ -106,10 +124,39 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(screen.locator("[data-test-player]")).toBeVisible();
   await expect(page.locator("[data-test-player]")).toHaveCount(0);
   await expect(
-    page.getByText("A avaliação técnica vocal não está disponível", {
+    page.getByText("Análise do ambiente", {
       exact: false,
     }),
   ).toBeVisible();
+  // Synthetic single tone: verifies opt-in local capture, no downloaded track.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        const ctx = new AudioContext(),
+          oscillator = ctx.createOscillator(),
+          gain = ctx.createGain(),
+          out = ctx.createMediaStreamDestination();
+        oscillator.frequency.value = 440;
+        gain.gain.value = 0;
+        oscillator.connect(gain).connect(out);
+        oscillator.start();
+        await ctx.resume();
+        window.__environmentGain = gain;
+        window.__environmentStream = out.stream;
+        return out.stream;
+      },
+    });
+    Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+      value: async () => [],
+    });
+  });
+  await page
+    .getByRole("button", { name: "Ativar microfone do celular" })
+    .click();
+  await page.getByRole("button", { name: "Calibrar silêncio" }).click();
+  await expect(page.getByText(/Calibrado · limiar/)).toBeVisible({
+    timeout: 6000,
+  });
   const play = page.getByRole("button", { name: "Reproduzir", exact: true });
   await expect(play).toBeEnabled({ timeout: 12000 });
   await play.click();
@@ -145,6 +192,34 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     ).toBeLessThanOrEqual(viewport.width);
   }
   await screen.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    window.__environmentGain.gain.value = 0.2;
+  });
+  await expect(page.getByText("Lá4", { exact: true })).toBeVisible({
+    timeout: 8000,
+  });
+  await expect(page.getByText(/Nenhuma pontuação é inventada/)).toBeVisible();
+  await page.getByRole("button", { name: "Ativar votação na TV" }).click();
+  await expect(screen.getByAltText("QR Code para votar e reagir")).toBeVisible({
+    timeout: 15000,
+  });
+  const videoBox = await screen.locator("[data-test-player]").boundingBox();
+  const voteBox = await screen.locator(".tv-vote-rail").boundingBox();
+  expect(videoBox.x + videoBox.width).toBeLessThanOrEqual(voteBox.x + 1);
+  const audience = await guest.newPage();
+  await audience.goto(
+    await screen
+      .getByRole("link", { name: "Abrir votação pelo celular" })
+      .getAttribute("href"),
+  );
+  await audience.getByLabel("Seu nome").fill("Convidado");
+  await audience.getByRole("checkbox").check();
+  await audience.getByRole("button", { name: "Entrar na sala" }).click();
+  await audience.getByRole("button", { name: "Amei", exact: true }).click();
+  await expect(audience.getByText("Reação enviada ao palco!")).toBeVisible();
+  await expect(screen.locator(".tv-reaction")).toContainText("❤️", {
+    timeout: 10000,
+  });
   await page
     .getByRole("button", { name: "Pausar", exact: true })
     .click({ timeout: 10000 });
@@ -174,8 +249,26 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(
     screen.getByText("Aguardando avaliação pelo anfitrião."),
   ).toBeVisible();
-  await page.getByLabel("Nota manual (opcional, 0–100)").fill("95");
+  expect(
+    await page.evaluate(() =>
+      window.__environmentStream
+        .getTracks()
+        .every((t) => t.readyState === "ended"),
+    ),
+  ).toBe(true);
+  // No votes or valid melody reference: score comes exclusively from actual reactions.
   await page.getByRole("button", { name: "Concluir", exact: true }).click();
+  await expect(screen.locator(".result-score")).toContainText("95", {
+    timeout: 12000,
+  });
+  await expect(screen.getByText("Interação · 95 pts")).toBeVisible();
+  await expect(screen.locator(".result-champion")).toBeVisible();
+  const entry = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("karaoke-star:v2")).entries[0],
+  );
+  expect(entry.scoreSource).toBe("interactive");
+  expect(entry.interactive.reactions.count).toBe(1);
+  expect(entry.interactive.ambient).toBeNull();
   await expect(screen.locator("[data-test-player]")).toHaveCount(0, {
     timeout: 10000,
   });
@@ -190,4 +283,5 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   ).toBeVisible({ timeout: 10000 });
   await phone.close();
   await tv.close();
+  await guest.close();
 });
