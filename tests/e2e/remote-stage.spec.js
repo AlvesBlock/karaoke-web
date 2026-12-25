@@ -17,9 +17,11 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
       return Promise.reject(new Error("Fullscreen unavailable"));
     };
     window.__effectStarts = 0;
+    window.__effectBuffers = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       window.__effectStarts++;
+      window.__effectBuffers.push({ channels: this.buffer.numberOfChannels, duration: this.buffer.duration });
       return start.apply(this, args);
     };
   });
@@ -310,6 +312,11 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(screen.getByText("Você brilhou no palco!", { exact: false })).toBeVisible();
   await expect(screen.locator(".result-confetti i")).toHaveCount(48);
   await expect.poll(() => screen.evaluate(() => window.__effectStarts)).toBe(2);
+  const buffers = await screen.evaluate(() => window.__effectBuffers);
+  expect(buffers[0].channels).toBe(2);
+  expect(buffers[0].duration).toBeGreaterThanOrEqual(2.7);
+  expect(buffers[1].channels).toBe(2);
+  expect(buffers[1].duration).toBeGreaterThanOrEqual(4.4);
   for (const viewport of [{width: 960,height: 540},{width:1280,height:720},{width:1920,height:1080}]) {
     await screen.setViewportSize(viewport);
     const hero = await screen.locator(".result-hero").boundingBox();
@@ -336,21 +343,30 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   ).toBeVisible({ timeout: 10000 });
   await expect(screen.getByText("95 pts")).toBeVisible();
   expect(await screen.evaluate(() => window.__effectStarts)).toBe(2);
-  // Second performance with neither votes, valid analysis nor reactions:
-  // gratitude without a fabricated score and no effect if disabled on the TV.
+  // Second performance: no votes, reference, or reactions. Automatic completion
+  // still reveals the participation score and both recorded CDN effects.
   await screen.getByRole("button", { name: "Efeitos sonoros ligados", exact: true }).click();
   await expect(screen.getByRole("button", { name: "Ativar efeitos sonoros", exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Ativar efeitos sonoros", exact: true }).click();
+  await expect(screen.getByRole("button", { name: "Efeitos sonoros ligados", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Preparar próximo", exact: true }).click();
   await expect(screen.locator(".tv-now")).toContainText("Próxima cantora");
   await expect(screen.getByAltText("QR Code para votar e reagir")).toBeVisible({ timeout: 15000 });
-  await page.getByRole("button", { name: "Encerrar apresentação", exact: true }).click();
-  await page.getByRole("button", { name: "Concluir", exact: true }).click();
-  await expect(screen.getByText("Valeu pela apresentação!")).toBeVisible({ timeout: 15000 });
-  await expect(screen.getByText("Sem nota registrada")).toBeVisible();
-  await expect(screen.locator(".result-score")).toHaveCount(0);
-  expect(await screen.evaluate(() => window.__effectStarts)).toBe(2);
+  await expect(screen.locator("[data-test-player]")).toBeVisible();
+  await screen.evaluate(() => window.__finishMock());
+  await expect(screen.getByText("APRESENTAÇÃO CONCLUÍDA")).toBeVisible();
+  await expect(page.getByText(/Apuração em/)).toBeVisible({ timeout: 10000 });
+  await expect(screen.locator(".tv-result")).toHaveAttribute("data-phase", "counting", { timeout: 25000 });
+  await expect(screen.locator(".tv-result")).toHaveAttribute("data-phase", "revealed", { timeout: 10000 });
+  await expect(screen.locator(".result-score")).toContainText("75");
+  await expect(screen.getByText("Valeu pelo show!")).toBeVisible();
+  await expect(screen.getByText("Pontos por participação · sem medição vocal")).toBeVisible();
+  await expect(screen.locator(".result-rank-source")).toHaveText("Participação");
+  await expect.poll(() => screen.evaluate(() => window.__effectStarts)).toBe(4);
   const secondEntry = await page.evaluate(() => JSON.parse(localStorage.getItem("karaoke-star:v2")).entries[1]);
-  expect(secondEntry.score).toBeNull();
+  expect(secondEntry.score).toBe(75);
+  expect(secondEntry.scoreSource).toBe("participation");
+  await screen.screenshot({ path: testInfo.outputPath("tv-participacao.png") });
   await page.getByRole("button", { name: "Desconectar TV" }).click();
   await expect(
     screen.getByRole("heading", { name: "Conectar Smart TV" }),

@@ -34,7 +34,7 @@ export type Celebration = {
   score: number | null;
   source: ScoreSource | null;
   position: number | null;
-  ranking: { singer: string; score: number; position: number }[];
+  ranking: { singer: string; score: number; position: number; source?: ScoreSource }[];
   components: { label: string; score: number }[];
 };
 export type StageSnapshot = {

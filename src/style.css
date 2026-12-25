@@ -2871,3 +2871,14 @@ footer {
 @media (prefers-reduced-motion: reduce) {
   .result-revealed .result-score-ring { animation: none; }
 }
+/* Studio 2.5.2 — more prominent score and an explicit participation modality. */
+.tv-result .result-score-ring { width: min(100%, 50vh); }
+.tv-result .result-score { font-size: clamp(59px, 16vh, 338px); }
+.result-participation { color: #ded8ee; font-size: clamp(13px, 2.15vh, 46px); line-height: 1.2; text-align: center; }
+.result-rank-source { display: block; color: #bcb3d5; font-size: .63em; font-weight: 500; }
+@media (max-aspect-ratio: 6/5) {
+  .tv-result .result-score-ring { width: min(75vw, 34vh); }
+  .tv-result .result-score { font-size: clamp(46px, 10vh, 180px); }
+}
+
+.result-sound-retry { position: absolute; right: clamp(10px, 2vw, 48px); bottom: clamp(10px, 2vh, 45px); font-size: clamp(12px, 1.9vh, 40px); z-index: 2; }

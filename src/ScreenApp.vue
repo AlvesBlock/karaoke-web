@@ -372,7 +372,9 @@ onBeforeUnmount(() => {
                     ? "Nota híbrida · " + item.votes + " voto(s)"
                     : item.source === "interactive"
                       ? "Nota interativa"
-                      : "Nota manual"
+                      : item.source === "participation"
+                        ? "Participação"
+                        : "Nota manual"
             }}</span>
             <span v-if="item.awards?.length" class="screen-awards">{{
               item.awards.join(" · ")

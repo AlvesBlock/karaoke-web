@@ -7,13 +7,14 @@ import {
   type Weights,
 } from "./vocal";
 
-import { validInteractive } from "./experience";
+import { PARTICIPATION_POINTS, validInteractive } from "./experience";
 export const SCORE_SOURCES = [
   "manual",
   "audience",
   "technical",
   "hybrid",
   "interactive",
+  "participation",
 ] as const;
 export const SOURCE_LABEL: Record<ScoreSource, string> = {
   manual: "Manual",
@@ -21,6 +22,7 @@ export const SOURCE_LABEL: Record<ScoreSource, string> = {
   technical: "Técnica",
   hybrid: "Híbrida",
   interactive: "Interativa",
+  participation: "Participação",
 };
 export type RoundPolicy =
   | { mode: "free" }
@@ -43,7 +45,7 @@ export function parsePolicy(raw: unknown): RoundPolicy | null {
   if (
     p.mode !== "competition" ||
     !SCORE_SOURCES.includes(p.source) ||
-    p.source === "interactive"
+    (p.source === "interactive" || p.source === "participation")
   )
     return null;
   if (
@@ -118,6 +120,7 @@ export function exclusion(
     return "invalid";
   const source = entry.scoreSource ?? "manual";
   if (!SCORE_SOURCES.includes(source)) return "invalid";
+  if (source === "participation" && entry.score !== PARTICIPATION_POINTS) return "invalid";
   if (
     source === "interactive" &&
     (!validInteractive(entry.interactive) ||

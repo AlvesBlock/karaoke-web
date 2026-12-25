@@ -1,5 +1,7 @@
 # Studio 2.5.1 — acabamento da experiência Smart TV
 
+**Atualização 2.5.2:** [pontuação de participação quando não houver avaliação e novos efeitos sonoros por CDN](fase-6.2-pontuacao-celebracao.md). Este documento descreve o comportamento anterior da versão 2.5.1.
+
 ## Palco e participação
 
 A lateral permanece presente durante a preparação, reprodução, pausa e apuração. Reúne, na mesma ordem:

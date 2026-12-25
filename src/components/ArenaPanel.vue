@@ -245,7 +245,7 @@ const format = (n: number | null) =>
           <label class="field"
             >Modalidade da competição<select v-model="source">
               <option
-                v-for="s in SCORE_SOURCES.filter((s) => s !== 'interactive')"
+                v-for="s in SCORE_SOURCES.filter((s) => s !== 'interactive' && s !== 'participation')"
                 :key="s"
                 :value="s"
               >

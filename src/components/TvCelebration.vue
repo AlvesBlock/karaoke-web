@@ -8,7 +8,7 @@ import type { Celebration } from "../services/stage";
 import type { CelebrationAudio } from "../services/celebration-audio";
 
 const props = defineProps<{ result: Celebration; audio: CelebrationAudio }>();
-const text = computed(() => encouragement(props.result.score));
+const text = computed(() => encouragement(props.result.score, props.result.source === "participation"));
 const style = computed(() => celebrationStyle(props.result.score));
 const icon = computed(() => ({ trophy: Trophy, star: Star, clap: Hand, mic: Mic })[text.value.icon] ?? Mic);
 const revealed = ref(false), displayed = ref(0);
@@ -33,6 +33,10 @@ onMounted(() => {
   }
   frame = requestAnimationFrame(step);
 });
+function retryAudio() {
+  props.audio.unlock();
+  props.audio.play(!revealed.value ? "roll" : props.result.score !== null && props.result.score >= 95 ? "grand" : "applause");
+}
 onBeforeUnmount(() => { cancelAnimationFrame(frame); props.audio.stop(); });
 </script>
 <template>
@@ -61,16 +65,18 @@ onBeforeUnmount(() => { cancelAnimationFrame(frame); props.audio.stop(); });
           {{ SOURCE_LABEL[result.source] }} · {{ result.position !== null ? result.position + "º lugar" : "fora da classificação" }}
         </p>
         <p v-else class="result-place">Sem nota registrada</p>
+        <p v-if="result.source === 'participation'" class="result-participation">Pontos por participação · sem medição vocal</p>
         <div v-if="result.components.length" class="result-parts">
           <span v-for="c in result.components" :key="c.label">{{ c.label }} · {{ c.score.toLocaleString("pt-BR") }} pts</span>
         </div>
         <div v-if="result.ranking.length" class="result-ranking">
           <h3>Classificação atual</h3>
           <div v-for="(r, i) in result.ranking" :key="i">
-            <strong>{{ r.position }}º {{ r.singer }}</strong><span>{{ r.score.toLocaleString("pt-BR") }} pts</span>
+            <strong>{{ r.position }}º {{ r.singer }}<small v-if="r.source === 'participation'" class="result-rank-source">Participação</small></strong><span>{{ r.score.toLocaleString("pt-BR") }} pts</span>
           </div>
         </div>
       </div>
+      <button v-if="audio.supported && audio.enabled.value && !audio.ready.value" class="result-sound-retry secondary" @click="retryAudio">Ativar som da finalização</button>
     </div>
   </section>
 </template>

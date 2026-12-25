@@ -111,6 +111,7 @@ function projection(s, origin) {
               "technical",
               "hybrid",
               "interactive",
+              "participation",
             ].includes(s.celebration.source)
               ? s.celebration.source
               : null,
@@ -124,6 +125,7 @@ function projection(s, origin) {
                 singer: clean(v?.singer, 80),
                 score: number(v?.score, 0, 100),
                 position: Math.floor(number(v?.position, 1, 200)),
+                ...(v?.source === "participation" ? { source: "participation" } : {}),
               })),
             components: list(s.celebration.components)
               .slice(0, 3)
@@ -152,6 +154,7 @@ function projection(s, origin) {
                 "technical",
                 "hybrid",
                 "interactive",
+                "participation",
               ].includes(v?.source)
                 ? v.source
                 : "manual",
