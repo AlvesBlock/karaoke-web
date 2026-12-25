@@ -39,6 +39,11 @@ test("host e convidados independentes: QR, pedido moderado, voto e histórico", 
     }),
   );
   await page.goto("/");
+  await page.getByRole("button", { name: "Arena", exact: true }).click();
+  await page.getByRole("radio", { name: /Modo competição/ }).check();
+  await page.getByLabel("Modalidade da competição").selectOption("audience");
+  await page.getByLabel("Mínimo de votos por apresentação").fill("2");
+  await page.getByRole("button", { name: "Salvar regras da rodada" }).click();
   await page
     .getByRole("button", { name: "Sala interativa", exact: true })
     .click();
@@ -110,6 +115,15 @@ test("host e convidados independentes: QR, pedido moderado, voto e histórico", 
     await expect(page.getByText("Concluída · 100 pts (público)")).toBeVisible();
     await page.reload();
     await expect(page.getByText("Concluída · 100 pts (público)")).toBeVisible();
+    await page.getByRole("button", { name: "Arena", exact: true }).click();
+    await expect(page.locator(".arena-entry")).toHaveCount(0);
+    await expect(page.locator(".arena-excluded-entry")).toContainText(
+      "Quantidade de votos abaixo do mínimo",
+    );
+    await expect(page.locator(".arena-excluded-entry")).toContainText(
+      "100 pts",
+    );
+    await expect(page.getByText("Sem classificação disponível")).toBeVisible();
     await page
       .getByRole("button", { name: "Sala interativa", exact: true })
       .click();

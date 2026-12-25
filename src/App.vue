@@ -45,9 +45,20 @@ import { hybridScore, type TechnicalResult } from "./domain/vocal";
 import RoomHost from "./components/RoomHost.vue";
 import RemotePlayer from "./components/RemotePlayer.vue";
 import InstallPanel from "./components/InstallPanel.vue";
+import ArenaPanel from "./components/ArenaPanel.vue";
+import {
+  buildArena,
+  describePolicy,
+  exclusion,
+  EXCLUSION_LABEL,
+  freePolicy,
+  sameWeights,
+  type RoundPolicy,
+  type ScoreFilter,
+} from "./domain/arena";
 import {
   projectEntry,
-  standings,
+  arenaPodium,
   readIdentity,
   saveIdentity,
   useStageHost,
@@ -61,7 +72,6 @@ import { useSession } from "./stores/session";
 import {
   cleanTitle,
   normalizeScore,
-  ranking,
   videoIdFromInput,
   type Entry,
   type Evaluation,
@@ -76,6 +86,9 @@ const podium = ref<StageSnapshot["podium"]>(null);
 const stageSnapshot = computed<StageSnapshot>(() => ({
   identity: { ...identity.value },
   round: session.state.roundName,
+  ...(session.state.policy.mode === "competition"
+    ? { competition: describePolicy(session.state.policy) }
+    : {}),
   active: session.active ? projectEntry(session.active) : null,
   next: session.waiting.slice(0, 3).map(projectEntry),
   invite: control.room && !control.room.closed ? control.link : "",
@@ -104,14 +117,57 @@ function closeStage() {
 }
 function showPodium() {
   if (session.active) return;
-  podium.value = {
-    round: session.state.roundName,
-    standings: standings(session.state.entries),
-  };
+  podium.value = arenaPodium(
+    session.state.roundName,
+    session.state.entries,
+    session.state.policy,
+    "all",
+    true,
+  );
 }
 function showHistoryPodium(round: (typeof session.state.history)[number]) {
   if (!session.active && !round.legacy)
-    podium.value = { round: round.name, standings: standings(round.entries) };
+    podium.value = arenaPodium(
+      round.name,
+      round.entries,
+      round.policy ?? freePolicy(),
+    );
+}
+function showArenaPodium(roundId: string, filter: ScoreFilter) {
+  if (session.active || !stageConnected.value) return;
+  if (roundId === "current") {
+    podium.value = arenaPodium(
+      session.state.roundName,
+      session.state.entries,
+      session.state.policy,
+      filter,
+      true,
+    );
+  } else {
+    const r = session.state.history.find((r) => r.id === roundId);
+    if (!r || r.legacy) return;
+    podium.value = arenaPodium(
+      r.name,
+      r.entries,
+      r.policy ?? freePolicy(),
+      filter,
+    );
+  }
+  notice.value = "Classificação enviada ao telão.";
+}
+function roundBoard(round: (typeof session.state.history)[number]) {
+  return buildArena(
+    round.legacy ? [] : round.entries,
+    round.policy ?? freePolicy(),
+  );
+}
+function configureArena(policy: RoundPolicy) {
+  if (session.configureRound(policy)) {
+    podium.value = null;
+    notice.value = "Regras da rodada salvas.";
+  } else
+    notice.value =
+      "Não foi possível alterar as regras. A rodada está bloqueada ou os critérios são inválidos.";
 }
 function saveEvent() {
   identity.value.name =
@@ -121,13 +177,14 @@ function saveEvent() {
     : "Não foi possível salvar as configurações neste navegador.";
 }
 
-const page = ref<"studio" | "catalog" | "history" | "settings" | "room">(
-  "studio",
-);
+const page = ref<
+  "studio" | "catalog" | "history" | "settings" | "room" | "arena"
+>("studio");
 const nav = [
   { id: "studio", label: "Estúdio", icon: LayoutDashboard },
   { id: "catalog", label: "Repertório", icon: LibraryBig },
   { id: "room", label: "Sala interativa", icon: Users },
+  { id: "arena", label: "Arena", icon: Trophy },
   { id: "history", label: "Histórico", icon: History },
   { id: "settings", label: "Configurações", icon: Settings },
 ] as const;
@@ -176,6 +233,19 @@ const vocal = useVocal(
 watch(page, (value) => {
   if (value !== "studio") vocal.stop();
 });
+const arenaWeightsMismatch = computed(
+  () =>
+    session.state.policy.mode === "competition" &&
+    !!session.state.policy.weights &&
+    !sameWeights(session.state.policy.weights, vocal.weights.value),
+);
+function applyArenaWeights() {
+  const p = session.state.policy;
+  if (!session.active && p.mode === "competition" && p.weights) {
+    vocal.setSettings(p.weights, vocal.latencyMs.value);
+    notice.value = "Pesos técnicos da rodada aplicados ao motor vocal.";
+  }
+}
 const technicalMode = ref<"none" | "technical" | "hybrid">("none");
 const technicalSnapshot = ref<TechnicalResult | null>(null);
 const vocalSongs = computed(() =>
@@ -337,6 +407,20 @@ function finishDialog() {
   useAudience.value =
     control.activeBallot?.status === "closed" &&
     control.activeBallot.score !== null;
+  const policy = session.state.policy;
+  if (policy.mode === "competition") {
+    if (policy.source === "manual") useAudience.value = false;
+    if (policy.source === "technical") {
+      useAudience.value = false;
+      if (technicalSnapshot.value) technicalMode.value = "technical";
+    }
+    if (
+      policy.source === "hybrid" &&
+      technicalSnapshot.value &&
+      useAudience.value
+    )
+      technicalMode.value = "hybrid";
+  }
   discardOpenVote.value = false;
   void openModal("finish");
 }
@@ -345,6 +429,18 @@ async function closeVoteForFinish() {
     useAudience.value =
       control.activeBallot?.score !== null &&
       control.activeBallot?.score !== undefined;
+    const p = session.state.policy;
+    if (p.mode === "competition") {
+      if (p.source === "manual" || p.source === "technical")
+        useAudience.value = false;
+      if (
+        p.source === "hybrid" &&
+        technicalSnapshot.value &&
+        useAudience.value &&
+        technicalMode.value === "none"
+      )
+        technicalMode.value = "hybrid";
+    }
   }
 }
 function finish(skip = false) {
@@ -398,18 +494,31 @@ function finish(skip = false) {
       return;
     }
   }
+  const id = session.active?.id;
   if (session.finish(score, skip, evaluation)) {
     notice.value = skip ? "Apresentação pulada." : "Apresentação encerrada.";
+    const item = session.state.entries.find((e) => e.id === id);
+    if (!skip && item && session.state.policy.mode === "competition") {
+      const reason = exclusion(item, session.state.policy);
+      notice.value = reason
+        ? "Apresentação registrada · fora da classificação: " +
+          EXCLUSION_LABEL[reason] +
+          "."
+        : "Apresentação classificada na Arena.";
+    }
     closeModal();
   } else
     formError.value =
       "Não foi possível registrar a avaliação. Confira os dados da apresentação.";
 }
 function archive() {
-  const result = {
-    round: session.state.roundName,
-    standings: standings(session.state.entries),
-  };
+  const result = arenaPodium(
+    session.state.roundName,
+    session.state.entries,
+    session.state.policy,
+    "all",
+    false,
+  );
   if (session.archive()) {
     podium.value = result;
     notice.value = "Rodada arquivada. Uma nova rodada está pronta.";
@@ -439,6 +548,7 @@ const title = computed(
       catalog: "Repertório",
       room: "Sala interativa",
       history: "Histórico",
+      arena: "Arena",
       settings: "Configurações",
     })[page.value],
 );
@@ -525,6 +635,8 @@ const date = (iso: string) =>
                     "Encontre as músicas autorizadas e prepare as apresentações.",
                   room: "Convide participantes, aprove pedidos e acompanhe a votação.",
                   history: "Revise as rodadas e as notas registradas.",
+                  arena:
+                    "Configure a competição e acompanhe a classificação e as conquistas.",
                   settings: "Configure o ambiente de apresentação.",
                 }[page]
               }}
@@ -554,6 +666,30 @@ const date = (iso: string) =>
           </button>
         </div>
         <template v-if="page === 'studio'">
+          <section class="panel arena-studio-bar">
+            <div class="icon-tile"><Trophy :size="21" /></div>
+            <div>
+              <strong>{{ describePolicy(session.state.policy) }}</strong>
+              <p>
+                {{
+                  session.state.policyLocked
+                    ? "Regras fixadas nesta rodada"
+                    : "Configure a pontuação antes da primeira apresentação."
+                }}
+              </p>
+              <p v-if="arenaWeightsMismatch" class="error">
+                Pesos vocais divergentes. Aplique os pesos na Arena antes de
+                avaliar.
+              </p>
+            </div>
+            <button
+              class="secondary"
+              :disabled="!!session.active"
+              @click="navigate('arena')"
+            >
+              <Trophy :size="16" /> Abrir Arena
+            </button>
+          </section>
           <section class="panel stage-dock">
             <div class="panel-head">
               <div class="icon-tile"><Monitor :size="22" /></div>
@@ -1026,6 +1162,17 @@ const date = (iso: string) =>
             </div>
           </section>
         </template>
+        <template v-else-if="page === 'arena'">
+          <ArenaPanel
+            :state="session.state"
+            :weights="vocal.weights.value"
+            :stage-connected="stageConnected"
+            @configure="configureArena"
+            @show="showArenaPodium"
+            @apply-weights="applyArenaWeights"
+            @studio="navigate('studio')"
+          />
+        </template>
         <template v-else-if="page === 'history'">
           <section v-if="!session.state.history.length" class="panel empty">
             <History :size="43" />
@@ -1048,7 +1195,8 @@ const date = (iso: string) =>
                 <h2>{{ round.name }}</h2>
                 <p>
                   {{ date(round.completedAt) }} ·
-                  {{ round.entries.length }} apresentação(ões)
+                  {{ round.entries.length }} apresentação(ões) ·
+                  {{ describePolicy(round.policy ?? freePolicy()) }}
                 </p>
               </div>
               <button
@@ -1063,17 +1211,25 @@ const date = (iso: string) =>
                 >Legado · notas não verificadas</span
               >
             </div>
-            <div v-if="ranking(round.entries).length" class="winner">
+            <div v-if="roundBoard(round).standings.length" class="winner">
               <Trophy :size="25" />
               <div>
-                <small>Maior nota registrada</small
+                <small>{{
+                  roundBoard(round).leaders.length > 1
+                    ? "Maior nota · empate"
+                    : "Maior nota classificada"
+                }}</small
                 ><strong
-                  >{{ ranking(round.entries)[0]?.singer }} ·
-                  {{ ranking(round.entries)[0]?.score }} pts</strong
+                  >{{
+                    roundBoard(round)
+                      .leaders.map((s) => s.singer)
+                      .join(" · ")
+                  }}
+                  · {{ roundBoard(round).standings[0]?.score }} pts</strong
                 >
               </div>
             </div>
-            <div v-else class="hint">Nenhuma avaliação registrada.</div>
+            <div v-else class="hint">Nenhuma apresentação classificada.</div>
             <div
               v-for="entry in round.entries"
               :key="entry.id"
@@ -1184,7 +1340,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.2.1
+        Karaoke Star · Studio 2.3
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
@@ -1277,6 +1433,13 @@ const date = (iso: string) =>
         <div class="hint">
           {{ session.active?.singer }} · {{ session.active?.song?.title }}
         </div>
+        <p
+          v-if="session.state.policy.mode === 'competition'"
+          class="hint room-confirm"
+        >
+          {{ describePolicy(session.state.policy) }}. Avaliações fora dos
+          critérios permanecem registradas, mas não entram na classificação.
+        </p>
         <div
           v-if="control.activeBallot?.status === 'open'"
           class="room-confirm"
@@ -1388,7 +1551,8 @@ const date = (iso: string) =>
       <form v-else-if="modal === 'archive'" @submit.prevent="archive">
         <p class="hint">
           As apresentações concluídas e puladas serão guardadas no histórico
-          deste navegador.
+          deste navegador. As regras e conquistas da rodada também serão
+          preservadas.
         </p>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">

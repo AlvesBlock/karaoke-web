@@ -1,3 +1,4 @@
+import { freePolicy, parsePolicy, type RoundPolicy } from "./arena";
 import { hybridScore, validTechnical, type TechnicalResult } from "./vocal";
 export type ScoreSource = "manual" | "audience" | "technical" | "hybrid";
 export type Evaluation =
@@ -29,10 +30,13 @@ export type Round = {
   completedAt: string;
   entries: Entry[];
   legacy?: boolean;
+  policy?: RoundPolicy;
 };
 export type Session = {
   version: 2;
   roundName: string;
+  policy: RoundPolicy;
+  policyLocked: boolean;
   entries: Entry[];
   history: Round[];
   activeId: string | null;
@@ -41,6 +45,8 @@ export const STORAGE_KEY = "karaoke-star:v2";
 export const blankSession = (): Session => ({
   version: 2,
   roundName: "Rodada 1",
+  policy: freePolicy(),
+  policyLocked: false,
   entries: [],
   history: [],
   activeId: null,
@@ -109,6 +115,7 @@ export function beginEntry(session: Session, id: string) {
   if (session.activeId) return false;
   const entry = session.entries.find((e) => e.id === id);
   if (!entry || entry.status !== "waiting" || !entry.song) return false;
+  session.policyLocked = true;
   entry.status = "performing";
   session.activeId = id;
   return true;
@@ -199,12 +206,14 @@ export function closeRound(session: Session, id: string, now: Date) {
     id,
     name: session.roundName,
     completedAt: now.toISOString(),
+    policy: parsePolicy(session.policy) ?? freePolicy(),
     entries: session.entries.map((e) => ({
       ...e,
       song: e.song ? { ...e.song } : null,
     })),
   });
   session.entries = [];
+  session.policyLocked = false;
   session.roundName =
     "Rodada " + (session.history.filter((r) => !r.legacy).length + 1);
   return true;
@@ -248,8 +257,13 @@ function normalizeEntry(value: unknown): Entry | null {
   let metadata: Partial<Entry> =
     score === null ? {} : { scoreSource: "manual" };
   let restoredScore = score;
-  if (score !== null && e.scoreSource === "audience" && votes)
-    metadata = { scoreSource: "audience", voteCount: votes };
+  if (score !== null && e.scoreSource === "audience") {
+    if (votes) metadata = { scoreSource: "audience", voteCount: votes };
+    else {
+      restoredScore = null;
+      metadata = {};
+    }
+  }
   if (
     score !== null &&
     (e.scoreSource === "technical" || e.scoreSource === "hybrid")
@@ -308,7 +322,11 @@ export function restoreSession(raw: string | null): Session | null {
       !Array.isArray(data.history)
     )
       return null;
-    const entries = normalizeEntries(data.entries).map((e) =>
+    const normalized = normalizeEntries(data.entries);
+    const policyLocked =
+      data.policyLocked === true ||
+      normalized.some((e) => e.status !== "waiting");
+    const entries = normalized.map((e) =>
       e.status === "performing" ? { ...e, status: "waiting" as const } : e,
     );
     const history = data.history.flatMap((r: Partial<Round>) =>
@@ -322,6 +340,7 @@ export function restoreSession(raw: string | null): Session | null {
               completedAt: r.completedAt,
               entries: normalizeEntries(r.entries),
               legacy: r.legacy === true,
+              policy: parsePolicy(r.policy) ?? freePolicy(),
             },
           ]
         : [],
@@ -332,6 +351,8 @@ export function restoreSession(raw: string | null): Session | null {
         typeof data.roundName === "string" && cleanTitle(data.roundName)
           ? cleanTitle(data.roundName)
           : "Rodada 1",
+      policy: parsePolicy(data.policy) ?? freePolicy(),
+      policyLocked,
       entries,
       history,
       activeId: null,

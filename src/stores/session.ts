@@ -1,3 +1,4 @@
+import { configureRound, type RoundPolicy } from "../domain/arena";
 import { defineStore } from "pinia";
 import { computed, reactive, ref, watch } from "vue";
 import {
@@ -85,6 +86,7 @@ export const useSession = defineStore("session", () => {
     },
     edit,
     remove,
+    configureRound: (policy: RoundPolicy) => configureRound(state, policy),
     begin: (id: string) => beginEntry(state, id),
     finish: (score: number | null, skip = false, evaluation?: Evaluation) =>
       finishEntry(state, score, skip, evaluation),

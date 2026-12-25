@@ -145,6 +145,9 @@ onBeforeUnmount(() => {
           <span>NO PALCO</span>
           <h1>{{ performance.singer }}</h1>
           <p>{{ performance.title }}</p>
+          <p v-if="snapshot.competition" class="screen-competition">
+            {{ snapshot.competition }}
+          </p>
         </div>
         <StagePlayer
           :key="performance.id + performance.videoId"
@@ -165,8 +168,12 @@ onBeforeUnmount(() => {
         :key="snapshot.podium.round"
       >
         <Trophy class="trophy-mark" :size="58" :stroke-width="1.3" />
-        <h1>Resultado da rodada</h1>
+        <h1>{{ snapshot.podium.title ?? "Resultado da rodada" }}</h1>
         <p>{{ snapshot.podium.round }}</p>
+        <p v-if="snapshot.podium.detail" class="screen-competition">
+          {{ snapshot.podium.detail
+          }}{{ snapshot.podium.partial ? " · Parcial" : " · Final" }}
+        </p>
         <div v-if="snapshot.podium.standings.length" class="podium-grid">
           <article
             v-for="item in snapshot.podium.standings.slice(0, 10)"
@@ -188,9 +195,12 @@ onBeforeUnmount(() => {
                     ? "Nota híbrida · " + item.votes + " voto(s)"
                     : "Nota manual"
             }}</span>
+            <span v-if="item.awards?.length" class="screen-awards">{{
+              item.awards.join(" · ")
+            }}</span>
           </article>
         </div>
-        <p v-else>Nenhuma avaliação registrada nesta rodada.</p>
+        <p v-else>Nenhuma apresentação classificada nesta rodada.</p>
         <p v-if="snapshot.podium.standings.length > 10" class="screen-muted">
           Exibindo as 10 primeiras apresentações avaliadas.
         </p>
