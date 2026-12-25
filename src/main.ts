@@ -6,7 +6,15 @@ import ScreenApp from "./ScreenApp.vue";
 import { registerPwa } from "./services/pwa";
 import "./style.css";
 const params = new URLSearchParams(location.search);
-createApp(params.has("tela") ? ScreenApp : params.has("sala") ? GuestApp : App)
+createApp(
+  location.pathname.replace(/\/$/, "") === "/tv" ||
+    params.has("tv") ||
+    params.has("tela")
+    ? ScreenApp
+    : params.has("sala")
+      ? GuestApp
+      : App,
+)
   .use(createPinia())
   .mount("#app");
 registerPwa();

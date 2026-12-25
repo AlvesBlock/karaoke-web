@@ -66,6 +66,7 @@ import {
   idlePlayer,
   type PlayerState,
 } from "./services/stage";
+import { useRemoteStageHost } from "./services/remote-stage";
 import { useRoom } from "./stores/room";
 import { queueProjection } from "./services/rooms";
 import { useSession } from "./stores/session";
@@ -101,19 +102,50 @@ const stageSnapshot = computed<StageSnapshot>(() => ({
     : null,
   podium: podium.value,
 }));
-const stage = useStageHost(stageSnapshot, () => finishDialog());
-const {
-  enabled: stageEnabled,
-  connected: stageConnected,
-  error: stageError,
-  player: remoteState,
-  busy: stageConnecting,
-} = stage;
+const localStage = useStageHost(stageSnapshot, () => finishDialog());
+const tvStage = useRemoteStageHost(stageSnapshot, () => finishDialog());
+const tvEnabled = tvStage.enabled,
+  tvPending = tvStage.pending,
+  tvBusy = tvStage.busy;
+const tvInstructions = ref(false);
+const tvUrl = new URL("/tv", location.origin).href;
+const stageEnabled = computed(
+  () => localStage.enabled.value || tvEnabled.value,
+);
+const activeStage = computed(() => (tvEnabled.value ? tvStage : localStage));
+const stageConnected = computed(() => activeStage.value.connected.value);
+const stageError = computed(
+  () => tvStage.error.value || localStage.error.value,
+);
+const remoteState = computed(() => activeStage.value.player.value);
+const stageConnecting = computed(() => activeStage.value.busy.value);
+const stage = {
+  command: (action: Parameters<typeof localStage.command>[0], value?: number) =>
+    activeStage.value.command(action, value),
+  focus: () => {
+    if (!tvEnabled.value) localStage.focus();
+  },
+};
 function openStage() {
-  if (!session.active) stage.open();
+  if (!session.active && !tvEnabled.value && !tvBusy.value) localStage.open();
 }
 function closeStage() {
-  if (!session.active) stage.close();
+  if (!session.active) void activeStage.value.close();
+}
+async function pairTv() {
+  if (session.active || localStage.enabled.value) return;
+  if (
+    session.state.policy.mode === "competition" &&
+    ["technical", "hybrid"].includes(session.state.policy.source)
+  ) {
+    tvStage.error.value =
+      "A competição exige avaliação técnica local. Use uma rodada livre, manual ou do público para parear a TV.";
+    return;
+  }
+  if (await tvStage.pair()) {
+    tvInstructions.value = false;
+    vocal.stop();
+  }
 }
 function showPodium() {
   if (session.active) return;
@@ -210,13 +242,15 @@ const vocalActive = computed(() =>
     : null,
 );
 const vocalClock = computed(() =>
-  stageEnabled.value
-    ? stageConnected.value
-      ? remoteState.value
-      : idlePlayer()
-    : page.value === "studio"
-      ? localPlayer.value
-      : idlePlayer(),
+  tvEnabled.value
+    ? idlePlayer()
+    : stageEnabled.value
+      ? stageConnected.value
+        ? remoteState.value
+        : idlePlayer()
+      : page.value === "studio"
+        ? localPlayer.value
+        : idlePlayer(),
 );
 watch(
   [() => session.active?.id, page],
@@ -386,6 +420,15 @@ function begin(entry: Entry) {
     queueModal(undefined, entry);
     return;
   }
+  if (
+    tvEnabled.value &&
+    session.state.policy.mode === "competition" &&
+    ["technical", "hybrid"].includes(session.state.policy.source)
+  ) {
+    notice.value =
+      "Esta competição exige avaliação técnica local. Desconecte a TV ou altere as regras antes de cantar.";
+    return;
+  }
   if (stageEnabled.value && !stageConnected.value) {
     notice.value =
       "Conecte o telão ou retorne ao modo local antes de preparar a apresentação.";
@@ -403,7 +446,9 @@ function finishDialog() {
   if (modal.value === "finish") return;
   scoreInput.value = "";
   technicalMode.value = "none";
-  technicalSnapshot.value = vocal.report.value?.result ?? null;
+  technicalSnapshot.value = tvEnabled.value
+    ? null
+    : (vocal.report.value?.result ?? null);
   useAudience.value =
     control.activeBallot?.status === "closed" &&
     control.activeBallot.score !== null;
@@ -699,7 +744,9 @@ const date = (iso: string) =>
                   {{
                     stageEnabled
                       ? stageConnected
-                        ? "Conectado · áudio no telão"
+                        ? tvEnabled
+                          ? "Conectado · áudio na TV"
+                          : "Conectado · áudio no telão"
                         : stageConnecting
                           ? "Conectando…"
                           : "Desconectado · reabra antes de cantar"
@@ -715,19 +762,30 @@ const date = (iso: string) =>
               <button
                 v-if="!stageEnabled"
                 class="primary"
-                :disabled="!!session.active"
+                :disabled="!!session.active || tvBusy"
                 @click="openStage"
               >
                 <Monitor :size="17" /> Abrir telão</button
+              ><button
+                v-if="!stageEnabled"
+                class="secondary"
+                :disabled="!!session.active || tvBusy"
+                @click="tvInstructions = !tvInstructions"
+              >
+                <Monitor :size="17" /> Conectar Smart TV</button
               ><template v-else
-                ><button class="secondary" @click="stage.focus()">
+                ><button
+                  v-if="!tvEnabled"
+                  class="secondary"
+                  @click="stage.focus()"
+                >
                   Mostrar telão</button
                 ><button
                   class="secondary"
                   :disabled="!!session.active"
                   @click="closeStage"
                 >
-                  Retornar ao modo local
+                  {{ tvEnabled ? "Desconectar TV" : "Retornar ao modo local" }}
                 </button></template
               ><button
                 class="secondary"
@@ -743,10 +801,57 @@ const date = (iso: string) =>
                 Voltar ao palco
               </button>
             </div>
+            <div v-if="tvPending" class="tv-instructions">
+              <strong>Convite de uma Smart TV</strong>
+              <p>
+                Confirme somente se você escaneou o QR Code exibido na sua TV.
+              </p>
+              <div class="room-actions">
+                <button
+                  class="primary"
+                  :disabled="!!session.active || stageEnabled || tvBusy"
+                  @click="pairTv"
+                >
+                  {{ tvBusy ? "Pareando…" : "Confirmar pareamento" }}
+                </button>
+                <button
+                  class="secondary"
+                  :disabled="tvBusy"
+                  @click="tvStage.cancelInvite()"
+                >
+                  Cancelar
+                </button>
+              </div>
+              <p v-if="stageEnabled || session.active" class="hint">
+                Encerre a apresentação e desconecte o telão atual antes de
+                parear.
+              </p>
+            </div>
+            <div v-if="tvInstructions && !stageEnabled" class="tv-instructions">
+              <strong>Use a TV sem computador</strong>
+              <ol>
+                <li>
+                  Abra <strong class="tv-url">{{ tvUrl }}</strong> no navegador
+                  da Smart TV.
+                </li>
+                <li>Selecione Iniciar modo TV.</li>
+                <li>
+                  Escaneie o QR Code com o celular e confirme o pareamento.
+                </li>
+              </ol>
+              <p class="hint">
+                A TV reproduz o vídeo; o celular controla o evento. Use o
+                microfone convencional na caixa de som. Google Cast ainda não
+                disponível.
+              </p>
+            </div>
             <p v-if="stageError" class="error" role="alert">{{ stageError }}</p>
-            <p class="hint">
-              Abra antes de preparar uma apresentação e arraste a janela para o
-              monitor, TV ou projetor. Use o modo tela cheia no telão.
+            <p v-if="tvEnabled" class="hint">
+              Mantenha o estúdio aberto. A avaliação técnica vocal não está
+              disponível neste modo; use notas manuais ou do público.
+            </p>
+            <p v-else class="hint">
+              Abra o telão no computador ou conecte uma Smart TV pelo QR Code.
             </p>
           </section>
           <section
@@ -883,6 +988,7 @@ const date = (iso: string) =>
                 <RemotePlayer
                   v-if="stageEnabled"
                   :state="remoteState"
+                  :tv="tvEnabled"
                   :connected="stageConnected"
                   @command="stage.command"
                   @focus="stage.focus"
@@ -1074,6 +1180,7 @@ const date = (iso: string) =>
               </div>
             </section>
             <VocalPanel
+              v-if="!tvEnabled"
               :vocal="vocal"
               :current-video="session.active?.song?.id ?? null"
               :playing="vocalClock.playing"
@@ -1340,7 +1447,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.3
+        Karaoke Star · Studio 2.4
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"

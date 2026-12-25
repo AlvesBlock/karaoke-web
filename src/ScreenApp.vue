@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-vue-next";
 import QRCode from "qrcode";
+import { useRemoteTv } from "./services/remote-stage";
 import StagePlayer from "./components/StagePlayer.vue";
 import {
   CHANNEL,
@@ -20,6 +21,9 @@ import {
   type PlayerCommand,
 } from "./services/stage";
 const sid = new URLSearchParams(location.search).get("tela") ?? "";
+const remoteTv =
+  location.pathname.replace(/\/$/, "") === "/tv" ||
+  new URLSearchParams(location.search).has("tv");
 const valid = SCREEN_ID.test(sid);
 const instance = crypto.randomUUID();
 const snapshot = ref<StageSnapshot | null>(null),
@@ -27,6 +31,13 @@ const snapshot = ref<StageSnapshot | null>(null),
   qr = ref(""),
   connected = ref(false),
   fullError = ref("");
+const tv = remoteTv ? useRemoteTv(snapshot, command, connected) : null;
+const tvQr = tv?.qr,
+  tvPairLink = tv?.pairLink,
+  tvPaired = tv?.paired,
+  tvError = tv?.error,
+  tvBusy = tv?.busy,
+  tvStarted = tv?.started;
 let channel: BroadcastChannel | null = null,
   timer: number | undefined,
   lastSeen = 0;
@@ -61,10 +72,18 @@ function send(type: string, extra: Record<string, unknown> = {}) {
   channel?.postMessage({ type, id: instance, ...extra });
 }
 function playerState(state: PlayerState) {
+  if (tv) {
+    tv.playerState(state);
+    return;
+  }
   if (performance.value)
     send("player", { entryId: performance.value.id, state });
 }
 function ended() {
+  if (tv) {
+    tv.playerEnded();
+    return;
+  }
   if (performance.value) send("ended", { entryId: performance.value.id });
 }
 async function fullscreen() {
@@ -85,7 +104,7 @@ function goodbye() {
   leave();
 }
 onMounted(() => {
-  if (!valid || typeof BroadcastChannel === "undefined") return;
+  if (remoteTv || !valid || typeof BroadcastChannel === "undefined") return;
   channel = new BroadcastChannel(CHANNEL + sid);
   channel.onmessage = ({ data }) => {
     if (!data || data.target !== instance) return;
@@ -127,12 +146,47 @@ onBeforeUnmount(() => {
           }}</small>
         </div>
       </div>
+      <button
+        v-if="remoteTv && connected && !performance"
+        class="secondary"
+        @click="tv?.start()"
+      >
+        Novo pareamento
+      </button>
       <button class="secondary" @click="fullscreen">
         <Maximize :size="19" /> Tela cheia
       </button>
     </header>
     <p v-if="fullError" class="error">{{ fullError }}</p>
-    <section v-if="!connected" class="screen-welcome">
+    <section v-if="remoteTv && !connected" class="screen-welcome tv-pairing">
+      <Monitor :size="58" :stroke-width="1.2" />
+      <h1>{{ tvPaired ? "Aguardando o celular" : "Conectar Smart TV" }}</h1>
+      <template v-if="tvPairLink && !tvPaired">
+        <p>Escaneie o QR Code com o celular e confirme o pareamento.</p>
+        <a :href="tvPairLink" aria-label="Parear pelo celular" class="tv-qr"
+          ><img v-if="tvQr" :src="tvQr" alt="QR Code de pareamento da Smart TV"
+        /></a>
+        <p class="screen-muted">
+          O convite é de uso único e expira em 10 minutos.
+        </p>
+      </template>
+      <p v-else-if="tvPaired">
+        Mantenha o estúdio aberto no celular e a TV conectada à internet. Se
+        necessário, gere outro convite.
+      </p>
+      <p v-else>Use o celular para controlar músicas, fila, votos e pódio.</p>
+      <p v-if="tvError" class="error" role="alert">{{ tvError }}</p>
+      <button class="primary" :disabled="tvBusy" @click="tv?.start()">
+        {{
+          tvBusy
+            ? "Conectando…"
+            : tvStarted
+              ? "Novo pareamento"
+              : "Iniciar modo TV"
+        }}
+      </button>
+    </section>
+    <section v-else-if="!connected" class="screen-welcome">
       <Monitor :size="64" :stroke-width="1.2" />
       <h1>
         {{ valid ? "Aguardando o estúdio" : "Convite do telão inválido" }}
