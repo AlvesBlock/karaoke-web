@@ -35,10 +35,22 @@ import {
   RefreshCw,
   Users,
   Star,
+  Monitor,
+  Download,
 } from "lucide-vue-next";
 import StagePlayer from "./components/StagePlayer.vue";
 import MicMonitor from "./components/MicMonitor.vue";
 import RoomHost from "./components/RoomHost.vue";
+import RemotePlayer from "./components/RemotePlayer.vue";
+import InstallPanel from "./components/InstallPanel.vue";
+import {
+  projectEntry,
+  standings,
+  readIdentity,
+  saveIdentity,
+  useStageHost,
+  type StageSnapshot,
+} from "./services/stage";
 import { useRoom } from "./stores/room";
 import { queueProjection } from "./services/rooms";
 import { useSession } from "./stores/session";
@@ -53,6 +65,56 @@ import {
 import { loadCatalog, type CatalogStatus } from "./services/catalog";
 const session = useSession();
 const control = useRoom();
+const identity = ref(readIdentity());
+const podium = ref<StageSnapshot["podium"]>(null);
+const stageSnapshot = computed<StageSnapshot>(() => ({
+  identity: { ...identity.value },
+  round: session.state.roundName,
+  active: session.active ? projectEntry(session.active) : null,
+  next: session.waiting.slice(0, 3).map(projectEntry),
+  invite: control.room && !control.room.closed ? control.link : "",
+  ballot: control.activeBallot
+    ? {
+        count: control.activeBallot.count,
+        status: control.activeBallot.status,
+        score: control.activeBallot.score,
+      }
+    : null,
+  podium: podium.value,
+}));
+const stage = useStageHost(stageSnapshot, () => finishDialog());
+const {
+  enabled: stageEnabled,
+  connected: stageConnected,
+  error: stageError,
+  player: remoteState,
+  busy: stageConnecting,
+} = stage;
+function openStage() {
+  if (!session.active) stage.open();
+}
+function closeStage() {
+  if (!session.active) stage.close();
+}
+function showPodium() {
+  if (session.active) return;
+  podium.value = {
+    round: session.state.roundName,
+    standings: standings(session.state.entries),
+  };
+}
+function showHistoryPodium(round: (typeof session.state.history)[number]) {
+  if (!session.active && !round.legacy)
+    podium.value = { round: round.name, standings: standings(round.entries) };
+}
+function saveEvent() {
+  identity.value.name =
+    identity.value.name.trim().slice(0, 64) || "Karaoke Star";
+  notice.value = saveIdentity(identity.value)
+    ? "Identidade do evento salva."
+    : "Não foi possível salvar as configurações neste navegador.";
+}
+
 const page = ref<"studio" | "catalog" | "history" | "settings" | "room">(
   "studio",
 );
@@ -199,7 +261,13 @@ function begin(entry: Entry) {
     queueModal(undefined, entry);
     return;
   }
+  if (stageEnabled.value && !stageConnected.value) {
+    notice.value =
+      "Conecte o telão ou retorne ao modo local antes de preparar a apresentação.";
+    return;
+  }
   if (session.begin(entry.id)) {
+    podium.value = null;
     notice.value =
       "Apresentação preparada. Inicie a reprodução quando o cantor estiver pronto.";
     navigate("studio");
@@ -254,7 +322,12 @@ function finish(skip = false) {
   }
 }
 function archive() {
+  const result = {
+    round: session.state.roundName,
+    standings: standings(session.state.entries),
+  };
   if (session.archive()) {
+    podium.value = result;
     notice.value = "Rodada arquivada. Uma nova rodada está pronta.";
     closeModal();
     navigate("history");
@@ -397,6 +470,65 @@ const date = (iso: string) =>
           </button>
         </div>
         <template v-if="page === 'studio'">
+          <section class="panel stage-dock">
+            <div class="panel-head">
+              <div class="icon-tile"><Monitor :size="22" /></div>
+              <div>
+                <h2>Telão do evento</h2>
+                <p>
+                  {{
+                    stageEnabled
+                      ? stageConnected
+                        ? "Conectado · áudio no telão"
+                        : stageConnecting
+                          ? "Conectando…"
+                          : "Desconectado · reabra antes de cantar"
+                      : "Projeção independente · áudio no estúdio"
+                  }}
+                </p>
+              </div>
+              <span v-if="stageConnected" class="status-pill live"
+                >Conectado</span
+              >
+            </div>
+            <div class="room-actions">
+              <button
+                v-if="!stageEnabled"
+                class="primary"
+                :disabled="!!session.active"
+                @click="openStage"
+              >
+                <Monitor :size="17" /> Abrir telão</button
+              ><template v-else
+                ><button class="secondary" @click="stage.focus()">
+                  Mostrar telão</button
+                ><button
+                  class="secondary"
+                  :disabled="!!session.active"
+                  @click="closeStage"
+                >
+                  Retornar ao modo local
+                </button></template
+              ><button
+                class="secondary"
+                :disabled="
+                  !!session.active ||
+                  !stageConnected ||
+                  !session.completed.length
+                "
+                @click="showPodium"
+              >
+                <Trophy :size="17" /> Exibir pódio</button
+              ><button v-if="podium" class="secondary" @click="podium = null">
+                Voltar ao palco
+              </button>
+            </div>
+            <p v-if="stageError" class="error" role="alert">{{ stageError }}</p>
+            <p class="hint">
+              Abra antes de preparar uma apresentação e arraste a janela para o
+              monitor, TV ou projetor. Use o modo tela cheia no telão.
+            </p>
+          </section>
           <section
             v-if="control.room && !control.room.closed"
             class="panel room-strip"
@@ -528,7 +660,15 @@ const date = (iso: string) =>
                     <span>{{ session.active.song.title }}</span>
                   </div>
                 </div>
+                <RemotePlayer
+                  v-if="stageEnabled"
+                  :state="remoteState"
+                  :connected="stageConnected"
+                  @command="stage.command"
+                  @focus="stage.focus"
+                />
                 <StagePlayer
+                  v-else
                   :key="session.active.id + session.active.song.id"
                   :video-id="session.active.song.id"
                   @ended="finishDialog"
@@ -823,6 +963,14 @@ const date = (iso: string) =>
                   {{ round.entries.length }} apresentação(ões)
                 </p>
               </div>
+              <button
+                v-if="!round.legacy"
+                class="secondary"
+                :disabled="!stageConnected || !!session.active"
+                @click="showHistoryPodium(round)"
+              >
+                <Trophy :size="17" /> Exibir no telão
+              </button>
               <span v-if="round.legacy" class="status-pill"
                 >Legado · notas não verificadas</span
               >
@@ -865,6 +1013,32 @@ const date = (iso: string) =>
         </template>
         <template v-else>
           <div class="settings-grid">
+            <section class="panel settings-card">
+              <div class="panel-head">
+                <div class="icon-tile"><Monitor :size="20" /></div>
+                <div>
+                  <h2>Identidade do evento</h2>
+                  <p>Personalize o telão</p>
+                </div>
+              </div>
+              <form @submit.prevent="saveEvent">
+                <label class="field"
+                  >Nome do evento<input
+                    v-model="identity.name"
+                    maxlength="64"
+                    required /></label
+                ><label class="field"
+                  >Tema<select v-model="identity.theme">
+                    <option value="violet">Violeta neon</option>
+                    <option value="ocean">Azul oceano</option>
+                    <option value="gold">Dourado</option>
+                  </select></label
+                ><button class="primary" type="submit">
+                  Salvar identidade
+                </button>
+              </form>
+            </section>
+            <InstallPanel />
             <section class="panel settings-card">
               <div class="panel-head">
                 <div class="icon-tile"><Mic :size="20" /></div>
@@ -911,7 +1085,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.1
+        Karaoke Star · Studio 2.2
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"

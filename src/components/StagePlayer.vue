@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   CircleAlert,
   LoaderCircle,
@@ -11,8 +11,17 @@ import {
   Volume2,
 } from "lucide-vue-next";
 import { loadYouTube, type YTPlayer } from "../services/youtube";
-const props = defineProps<{ videoId: string }>();
-const emit = defineEmits<{ ended: []; failed: [message: string] }>();
+import type { PlayerCommand, PlayerState } from "../services/stage";
+const props = defineProps<{
+  videoId: string;
+  command?: PlayerCommand | null;
+  display?: boolean;
+}>();
+const emit = defineEmits<{
+  ended: [];
+  failed: [message: string];
+  state: [state: PlayerState];
+}>();
 const host = ref<HTMLElement | null>(null);
 const screen = ref<HTMLElement | null>(null);
 const ready = ref(false);
@@ -114,6 +123,42 @@ async function fullscreen() {
 function format(n: number) {
   return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 }
+watch(
+  [ready, playing, elapsed, duration, error],
+  () =>
+    emit("state", {
+      ready: ready.value,
+      playing: playing.value,
+      elapsed: elapsed.value,
+      duration: duration.value,
+      error: error.value,
+    }),
+  { immediate: true },
+);
+watch(
+  () => props.command,
+  (command) => {
+    if (!command || !ready.value) return;
+    switch (command.action) {
+      case "play":
+        play();
+        break;
+      case "pause":
+        pause();
+        break;
+      case "stop":
+        stop();
+        break;
+      case "restart":
+        restart();
+        break;
+      case "volume":
+        volume.value = Math.max(0, Math.min(100, command.value ?? 85));
+        player?.setVolume(volume.value);
+        break;
+    }
+  },
+);
 onBeforeUnmount(() => {
   disposed = true;
   if (timer !== undefined) clearInterval(timer);
@@ -125,7 +170,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="stage-player">
+  <div class="stage-player" :class="{ 'screen-player': display }">
     <div ref="screen" class="player-screen">
       <div ref="host" class="player-host"></div>
       <div v-if="!ready && !error" class="player-overlay">
