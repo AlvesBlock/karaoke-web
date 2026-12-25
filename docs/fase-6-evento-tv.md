@@ -1,5 +1,7 @@
 # Studio 2.5 · Evento Smart TV sem PC
 
+**Atualização 2.5.1:** [painel lateral permanente, QR nos últimos votos e encerramento audiovisual](fase-6.1-experiencia-tv.md). As regras de pontuação abaixo continuam inalteradas.
+
 ## Operação
 
 1. Abra `/tv` na TV, inicie o modo e pareie o celular.
