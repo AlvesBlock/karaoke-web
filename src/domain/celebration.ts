@@ -5,7 +5,8 @@ export function revealScore(score: number, progress: number): number {
   if (p === 1) return score;
   return Math.min(Math.floor(score), Math.floor(score * (1 - (1 - p) ** 2.1)));
 }
-export function encouragement(score: number | null) {
+export function encouragement(score: number | null, participation = false) {
+  if (participation) return { title: "Valeu pelo show!", message: "Parabéns por concluir a apresentação. Continue soltando a voz!", icon: "clap" };
   if (score === null)
     return { title: "Valeu pela apresentação!", message: "O importante é se divertir. Continue soltando a voz!", icon: "mic" };
   if (score >= 95)

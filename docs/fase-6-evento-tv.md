@@ -1,5 +1,7 @@
 # Studio 2.5 · Evento Smart TV sem PC
 
+**Atualização 2.5.2:** [nota de participação e efeitos sonoros por CDN](fase-6.2-pontuacao-celebracao.md) para conclusões no modo TV sem outras fontes.
+
 **Atualização 2.5.1:** [painel lateral permanente, QR nos últimos votos e encerramento audiovisual](fase-6.1-experiencia-tv.md). As regras de pontuação abaixo continuam inalteradas.
 
 ## Operação

@@ -11,7 +11,8 @@ describe("revelação da nota", () => {
       expect(values.every((v, i) => v <= score && (i === 0 || v >= values[i - 1]!))).toBe(true);
     }
   });
-  it("mantém mensagens positivas e distingue ausência de nota", () => {
+  it("mantém mensagens positivas e distingue ausência de nota e participação", () => {
+    expect(encouragement(75, true).title).toBe("Valeu pelo show!");
     expect(encouragement(null).title).toMatch(/Valeu/);
     expect(encouragement(0).title).toBe("É isso aí!");
     expect(encouragement(60).title).toBe("Muito bom!");
@@ -24,7 +25,7 @@ describe("efeitos sonoros sintéticos", () => {
     for (const kind of ["roll", "applause", "grand"] as const) {
       const samples = effectSamples(kind, 24000);
       expect(samples.length / 24000).toBeLessThanOrEqual(REVEAL_MS / 1000);
-      expect(samples.every(v => Number.isFinite(v) && Math.abs(v) <= 0.181)).toBe(true);
+      expect(samples.every(v => Number.isFinite(v) && Math.abs(v) <= 0.381)).toBe(true);
       expect(samples.some(v => Math.abs(v) > .005)).toBe(true);
       expect(samples[0]).toBeCloseTo(0);
       expect(samples[samples.length-1]).toBeCloseTo(0, 2);

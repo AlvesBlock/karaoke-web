@@ -1,3 +1,5 @@
+// Pontuação recreativa por conclusão, nunca uma medição de voz.
+export const PARTICIPATION_POINTS = 75;
 export const REACTIONS = [
   { kind: "like", emoji: "👍", label: "Gostei", points: 75 },
   { kind: "happy", emoji: "😄", label: "Feliz", points: 82 },

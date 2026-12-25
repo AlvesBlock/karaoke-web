@@ -80,7 +80,7 @@ import {
   type ScoreSource,
   type Song,
 } from "./domain/session";
-import { interactiveScore } from "./domain/experience";
+import { interactiveScore, PARTICIPATION_POINTS } from "./domain/experience";
 import { loadCatalog, type CatalogStatus } from "./services/catalog";
 const session = useSession();
 const control = useRoom();
@@ -406,7 +406,7 @@ function showResult(entry: Entry) {
     position,
     ranking: board.standings
       .slice(0, 3)
-      .map(({ singer, score, position }) => ({ singer, score, position })),
+      .map(({ singer, score, position, source }) => ({ singer, score, position, source })),
     components,
   };
   podium.value = null;
@@ -433,6 +433,7 @@ const sourceLabel = (source?: ScoreSource) =>
     technical: "técnica",
     hybrid: "híbrida",
     interactive: "interativa",
+    participation: "participação",
   })[source ?? "manual"];
 const editing = ref<string | null>(null),
   singer = ref(""),
@@ -707,13 +708,28 @@ async function finish(skip = false) {
       return;
     }
   }
+  // Smart TV always celebrates a concluded performance. Only if no evaluation
+  // supplied a score, assign transparent participation points (not vocal marks).
+  if (!skip && tvEnabled.value && score === null) {
+    if (ambientSnapshot.value && !discardOpenVote.value && interactiveEligible.value) {
+      const result = interactiveScore({ audience: null, ambient: ambientSnapshot.value.score, reactions: null });
+      if (result) {
+        score = result.score;
+        evaluation = { source: "interactive", result };
+      }
+    }
+    if (score === null) {
+      score = PARTICIPATION_POINTS;
+      evaluation = { source: "participation" };
+    }
+  }
   const id = session.active?.id;
   if (
     session.finish(
       score,
       skip,
       evaluation,
-      ambientSnapshot.value
+      ambientSnapshot.value && evaluation?.source !== "participation"
         ? { mode: "mixed-room", estimate: ambientSnapshot.value }
         : undefined,
     )
@@ -1650,7 +1666,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.5.1
+        Karaoke Star · Studio 2.5.2
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
@@ -1767,8 +1783,8 @@ const date = (iso: string) =>
           </div>
           <p class="hint">
             Público 55% · ambiente 35% · reações 10%. Os pesos são
-            redistribuídos entre as entradas válidas. Se não houver nenhuma, não
-            há nota. Concluir apura e encerra a votação.
+            redistribuídos entre as entradas válidas. Sem avaliação válida, são
+            atribuídos {{ PARTICIPATION_POINTS }} pontos de participação (não afinação). Concluir apura e encerra a votação.
           </p>
           <p v-if="ambientSnapshot">
             Estimativa acústica auxiliar: {{ ambientSnapshot.score }} pts
@@ -1878,7 +1894,7 @@ const date = (iso: string) =>
             max="100"
             step="0.1"
             v-model="scoreInput"
-            placeholder="Sem nota"
+            :placeholder="tvEnabled ? PARTICIPATION_POINTS + ' pts se não houver avaliação' : 'Sem nota'"
             @input="
               if (scoreInput !== '') {
                 stopAuto();
@@ -1888,8 +1904,8 @@ const date = (iso: string) =>
             "
         /></label>
         <p class="hint">
-          As notas manual, técnica, híbrida e do público são identificadas
-          separadamente. Sem avaliação, o resultado permanece sem nota.
+          As modalidades de nota são identificadas separadamente.
+          {{ tvEnabled ? "Sem avaliação válida, a TV atribui pontos recreativos de participação, fora da classificação competitiva." : "Sem avaliação, o resultado local permanece sem nota." }}
         </p>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">

@@ -1,15 +1,17 @@
 import { freePolicy, parsePolicy, type RoundPolicy } from "./arena";
 import { hybridScore, validTechnical, type TechnicalResult } from "./vocal";
-import { validInteractive, type InteractiveResult } from "./experience";
+import { PARTICIPATION_POINTS, validInteractive, type InteractiveResult } from "./experience";
 export type ScoreSource =
   | "manual"
   | "audience"
   | "technical"
   | "hybrid"
-  | "interactive";
+  | "interactive"
+  | "participation";
 export type Evaluation =
   | { source: "audience"; votes: number }
   | { source: "interactive"; result: InteractiveResult }
+  | { source: "participation" }
   | { source: "technical"; technical: TechnicalResult }
   | {
       source: "hybrid";
@@ -149,7 +151,9 @@ export function finishEntry(
   )
     return false;
   if (!skip && evaluation) {
-    if (evaluation.source === "interactive") {
+    if (evaluation.source === "participation") {
+      if (score !== PARTICIPATION_POINTS || ambient) return false;
+    } else if (evaluation.source === "interactive") {
       if (
         !validInteractive(evaluation.result) ||
         (evaluation.result.ambient !== null &&
@@ -299,6 +303,10 @@ function normalizeEntry(value: unknown): Entry | null {
   let metadata: Partial<Entry> =
     score === null ? {} : { scoreSource: "manual" };
   let restoredScore = score;
+  if (score !== null && e.scoreSource === "participation") {
+    if (score === PARTICIPATION_POINTS && song) metadata = { scoreSource: "participation" };
+    else { restoredScore = null; metadata = {}; }
+  }
   if (score !== null && e.scoreSource === "interactive") {
     if (
       validInteractive(e.interactive) &&
