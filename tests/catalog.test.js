@@ -80,3 +80,72 @@ describe("função de catálogo (rede simulada)", () => {
     expect(res.status).toBe(502);
   });
 });
+
+describe("compatibilidade temporária de homologação", () => {
+  it("prefere o catálogo serverless e não usa a chave legada se disponível", async () => {
+    const { loadCatalog } = await import("../src/services/catalog");
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({
+          songs: [{ id: "fakeVideo01", title: "Teste" }],
+          truncated: false,
+        }),
+      );
+    const result = await loadCatalog(fetcher, {
+      apiKey: "fake-only",
+      playlistId: "fake-playlist",
+    });
+    expect(result.songs).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("usa a configuração pública original quando a função retorna 503, com paginação", async () => {
+    const { loadCatalog } = await import("../src/services/catalog");
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ error: "não configurado" }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [item("fakeVideo01", "Teste 1")],
+          nextPageToken: "page2",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [
+            item("fakeVideo03", "Teste 3"),
+            item("fakeVideo04", "Privado", "private"),
+          ],
+        }),
+      );
+    const result = await loadCatalog(fetcher, {
+      apiKey: "fake-only",
+      playlistId: "fake-playlist",
+    });
+    expect(result.songs.map((s) => s.id)).toEqual([
+      "fakeVideo01",
+      "fakeVideo03",
+    ]);
+    expect(fetcher.mock.calls[1][0].searchParams.get("key")).toBe("fake-only");
+    expect(fetcher.mock.calls[2][0].searchParams.get("pageToken")).toBe(
+      "page2",
+    );
+  });
+  it("não mascara erros da função protegida com fallback", async () => {
+    const { loadCatalog } = await import("../src/services/catalog");
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ error: "indisponível" }, { status: 502 }),
+      );
+    await expect(
+      loadCatalog(fetcher, {
+        apiKey: "fake-only",
+        playlistId: "fake-playlist",
+      }),
+    ).rejects.toThrow("indisponível");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

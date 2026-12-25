@@ -92,3 +92,34 @@ test("microfone negado não bloqueia o estúdio", async ({ page }) => {
     page.getByRole("button", { name: "Adicionar cantor", exact: true }).first(),
   ).toBeEnabled();
 });
+
+test("repertório legado funciona quando a função não está configurada", async ({
+  page,
+}) => {
+  await page.unroute("**/.netlify/functions/catalog");
+  await page.route("**/.netlify/functions/catalog", (route) =>
+    route.fulfill({ status: 503, json: { error: "não configurado" } }),
+  );
+  await page.route(
+    "https://www.googleapis.com/youtube/v3/playlistItems?*",
+    (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              snippet: {
+                resourceId: { videoId: "fakeVideo01" },
+                title: "Faixa simulada do repertório anterior",
+              },
+              status: { privacyStatus: "public" },
+            },
+          ],
+        },
+      }),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Repertório", exact: true }).click();
+  await expect(
+    page.getByText("Faixa simulada do repertório anterior", { exact: true }),
+  ).toBeVisible();
+});

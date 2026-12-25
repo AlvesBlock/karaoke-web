@@ -1,13 +1,13 @@
 # Fundação 2.0 — decisões técnicas
 
 ## Objetivo
-Transformar o protótipo original em uma base modular, interoperável e auditável, com prioridade para operação local usando microfone convencional. A versão de produção (main) deve permanecer intacta até homologação e configuração da API.
+Transformar o protótipo original em uma base modular, interoperável e auditável, com prioridade para operação local usando microfone convencional. O proprietário autorizou o merge na main para homologação, com rotação da chave posterior.
 
 ## Módulos
 - `src/domain/session.ts`: modelo de sessão, invariantes das apresentações, pontuação e arquivamento; funções puras.
 - `src/stores/session.ts`: estado reativo Pinia, ações e persistência local.
 - `src/services/catalog.ts`: contrato HTTP do catálogo.
-- `netlify/functions/catalog.mjs`: integração de metadados da playlist autorizada; credencial somente no servidor, página fixa e sem proxy arbitrário.
+- `netlify/functions/catalog.mjs`: integração de metadados da playlist autorizada; credencial no servidor quando configurada, página fixa e sem proxy arbitrário.
 - `src/services/youtube.ts` / `StagePlayer.vue`: inicialização assíncrona, controles, erros e descarte do player. O player é carregado apenas quando uma apresentação é preparada.
 - `MicMonitor.vue`: captura somente quando o usuário autoriza, análise RMS, encerramento das tracks e do contexto. Não há conexão ao destino de áudio.
 - `App.vue`: orquestração do estúdio, repertório, histórico e configuração.
@@ -27,7 +27,7 @@ Em refresh, o item ativo retorna à fila sem iniciar mídia automaticamente. Dad
 
 ## Segurança e limites
 - Dados do usuário renderizados como texto pelo Vue, sem innerHTML dinâmico. Validação de nomes/IDs/notas.
-- Chave e playlist definidas em variáveis de ambiente de funções. Configure quotas, restrições da chave e rate limiting do endpoint público se necessário antes de uma operação comercial.
+- Chave e playlist devem migrar para variáveis de ambiente de funções após a homologação. Temporariamente, a configuração pública original do index.html é usada como alternativa quando a função não está configurada; a chave permanece exposta como na versão anterior. Configure quotas, restrições da chave e rate limiting do endpoint público se necessário antes de uma operação comercial.
 - Cabeçalhos de proteção em Netlify, sem captura de câmera.
 - Não importamos os áudios de pontuação/aplausos na versão nova. Não há reprodução nos testes.
 - Player YouTube oficial, sujeito a permissões/incorporação, anúncios, disponibilidade e restrições do provedor. Não há garantia de vídeo disponível nem processamento de sua faixa de áudio.

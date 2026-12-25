@@ -701,9 +701,9 @@ const date = (iso: string) =>
                 </div>
               </div>
               <p>
-                O catálogo fica disponível quando a playlist e a chave da API
-                forem configuradas nas funções do Netlify. Use somente conteúdo
-                autorizado.
+                O catálogo prefere a configuração protegida nas funções do
+                Netlify. Durante a homologação, usa a configuração pública
+                anterior como alternativa. Use somente conteúdo autorizado.
               </p>
               <div class="hint">
                 O sistema não calcula afinação nem gera notas aleatórias. A nota

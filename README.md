@@ -14,9 +14,9 @@ npx playwright install chromium --only-shell
 npm run test:e2e
 ```
 
-Para testar o catálogo via função local, use Netlify CLI (por exemplo, `netlify dev`) com as variáveis do arquivo `.env.example`. O Vite isolado não executa a função; o aplicativo continua utilizável com cadastro manual de vídeos autorizados.
+Para testar o catálogo via função local, use Netlify CLI (por exemplo, `netlify dev`) com as variáveis do arquivo `.env.example`. O Vite isolado não executa a função; durante a homologação pode utilizar a configuração anterior, além do cadastro manual de vídeos autorizados.
 
-## Configuração do Netlify (antes de publicar)
+## Configuração do Netlify (após homologação)
 
 O `netlify.toml` define o build (`npm run build`), publicação em `dist` e funções em `netlify/functions`.
 
@@ -24,7 +24,7 @@ Configure no ambiente de runtime das funções:
 - `YOUTUBE_API_KEY`: chave nova, com acesso restrito à YouTube Data API e restrições compatíveis com a execução server-side. Não enviar ao frontend nem incluir no Git.
 - `YOUTUBE_PLAYLIST_ID`: playlist autorizada para o evento.
 
-A chave previamente incluída no histórico público deve ser revisada/revogada e substituída no Google Cloud. Não reutilize a chave exposta; a remoção do código atual não apaga o histórico Git. Não foi feita nenhuma alteração na configuração do Google Cloud ou do Netlify por esta implementação.
+Por solicitação do proprietário, a publicação de homologação mantém temporariamente a chave e a playlist públicas originais no index.html. A função Netlify continua sendo preferida; quando não configurada, o frontend consulta apenas metadados da playlist antiga. A chave permanece exposta até a rotação. Depois de homologar: rotacione/revogue a chave no Google Cloud, configure as variáveis da função, remova as duas meta tags de compatibilidade do index.html e a alternativa legada de src/services/catalog.ts, e retire www.googleapis.com do connect-src do CSP. Nenhuma credencial foi rotacionada ou alterada nas contas externas.
 
 ## Funcionalidades
 
