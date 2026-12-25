@@ -1,5 +1,14 @@
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { ranking, type Entry, type ScoreSource } from "../domain/session";
+import {
+  buildArena,
+  describePolicy,
+  freePolicy,
+  SOURCE_LABEL,
+  type Award,
+  type RoundPolicy,
+  type ScoreFilter,
+} from "../domain/arena";
 
 export type Theme = "violet" | "ocean" | "gold";
 export type EventIdentity = { name: string; theme: Theme };
@@ -16,6 +25,7 @@ export type Standing = {
   position: number;
   source: ScoreSource;
   votes?: number;
+  awards?: Award[];
 };
 export type StageSnapshot = {
   identity: EventIdentity;
@@ -24,7 +34,14 @@ export type StageSnapshot = {
   next: StageEntry[];
   invite: string;
   ballot: { count: number; status: string; score: number | null } | null;
-  podium: { round: string; standings: Standing[] } | null;
+  competition?: string;
+  podium: {
+    round: string;
+    standings: Standing[];
+    title?: string;
+    detail?: string;
+    partial?: boolean;
+  } | null;
 };
 export type PlayerState = {
   ready: boolean;
@@ -99,6 +116,41 @@ export function standings(entries: Entry[]): Standing[] {
       ...(e.voteCount ? { votes: e.voteCount } : {}),
     };
   });
+}
+export function arenaPodium(
+  round: string,
+  entries: Entry[],
+  policy: RoundPolicy = freePolicy(),
+  filter: ScoreFilter = "all",
+  partial = false,
+): NonNullable<StageSnapshot["podium"]> {
+  const board = buildArena(entries, policy, filter);
+  const detail =
+    policy.mode === "competition"
+      ? describePolicy(policy)
+      : filter === "all"
+        ? "Modo livre · modalidades variadas"
+        : "Categoria · " + SOURCE_LABEL[filter];
+  return {
+    round,
+    title:
+      policy.mode === "competition"
+        ? "Classificação da competição"
+        : "Resultado da rodada",
+    detail,
+    partial,
+    standings: board.standings.map(
+      ({ id, singer, score, position, source, votes, awards }) => ({
+        id,
+        singer,
+        score,
+        position,
+        source,
+        ...(votes ? { votes } : {}),
+        ...(awards.length ? { awards } : {}),
+      }),
+    ),
+  };
 }
 // Same-origin, same browser profile only. Session-specific channel never carries host or guest credentials.
 export const CHANNEL = "karaoke-star:stage:";
