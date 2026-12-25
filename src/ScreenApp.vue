@@ -182,7 +182,11 @@ onBeforeUnmount(() => {
             ><span>{{
               item.source === "audience"
                 ? "Público · " + item.votes + " voto(s)"
-                : "Nota manual"
+                : item.source === "technical"
+                  ? "Nota técnica"
+                  : item.source === "hybrid"
+                    ? "Nota híbrida · " + item.votes + " voto(s)"
+                    : "Nota manual"
             }}</span>
           </article>
         </div>

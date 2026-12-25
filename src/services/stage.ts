@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
-import { ranking, type Entry } from "../domain/session";
+import { ranking, type Entry, type ScoreSource } from "../domain/session";
 
 export type Theme = "violet" | "ocean" | "gold";
 export type EventIdentity = { name: string; theme: Theme };
@@ -14,7 +14,7 @@ export type Standing = {
   singer: string;
   score: number;
   position: number;
-  source: "manual" | "audience";
+  source: ScoreSource;
   votes?: number;
 };
 export type StageSnapshot = {
@@ -30,6 +30,7 @@ export type PlayerState = {
   ready: boolean;
   playing: boolean;
   elapsed: number;
+  sampledAt?: number;
   duration: number;
   error: string;
 };
@@ -42,6 +43,7 @@ export const idlePlayer = (): PlayerState => ({
   ready: false,
   playing: false,
   elapsed: 0,
+  sampledAt: 0,
   duration: 0,
   error: "",
 });

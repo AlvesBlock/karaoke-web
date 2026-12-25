@@ -1875,3 +1875,69 @@ footer {
     min-height: 44vh;
   }
 }
+
+.vocal-panel .vocal-readout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.vocal-readout > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line, #343247);
+  border-radius: 12px;
+}
+.vocal-readout small {
+  font-size: 0.72rem;
+  color: var(--muted, #a6a3ba);
+}
+.vocal-readout strong {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.vocal-controls {
+  display: grid;
+  gap: 8px;
+}
+.vocal-status,
+.vocal-details {
+  border-top: 1px solid var(--line, #343247);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.vocal-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.vocal-status progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #a78bfa;
+}
+.vocal-score {
+  margin: 0.6rem 0;
+  color: #b9f5d0;
+}
+.vocal-weights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.vocal-weights input {
+  min-width: 0;
+  width: 100%;
+}
+.vocal-reference {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  margin: 8px 0;
+}

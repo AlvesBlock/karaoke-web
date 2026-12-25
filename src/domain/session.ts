@@ -1,3 +1,14 @@
+import { hybridScore, validTechnical, type TechnicalResult } from "./vocal";
+export type ScoreSource = "manual" | "audience" | "technical" | "hybrid";
+export type Evaluation =
+  | { source: "audience"; votes: number }
+  | { source: "technical"; technical: TechnicalResult }
+  | {
+      source: "hybrid";
+      technical: TechnicalResult;
+      votes: number;
+      audienceScore: number;
+    };
 export type Song = { id: string; title: string; thumbnail?: string };
 export type Status = "waiting" | "performing" | "finished" | "skipped";
 export type Entry = {
@@ -6,7 +17,9 @@ export type Entry = {
   song: Song | null;
   status: Status;
   score: number | null;
-  scoreSource?: "manual" | "audience";
+  scoreSource?: ScoreSource;
+  technical?: TechnicalResult;
+  audienceScore?: number;
   voteCount?: number;
   legacyTitle?: string;
 };
@@ -104,25 +117,52 @@ export function finishEntry(
   session: Session,
   score: number | null,
   skip = false,
-  evaluation?: { source: "audience"; votes: number },
+  evaluation?: Evaluation,
 ) {
   const entry = session.entries.find(
     (e) => e.id === session.activeId && e.status === "performing",
   );
   if (!entry || (score !== null && normalizeScore(score) === null))
     return false;
+  if (!skip && evaluation) {
+    if (evaluation.source === "technical" || evaluation.source === "hybrid") {
+      if (!validTechnical(evaluation.technical, entry.song?.id)) return false;
+      if (evaluation.source === "hybrid") {
+        if (
+          normalizeScore(evaluation.audienceScore) === null ||
+          !Number.isInteger(evaluation.votes) ||
+          evaluation.votes <= 0
+        )
+          return false;
+        score = hybridScore(
+          evaluation.technical.score,
+          evaluation.audienceScore,
+        );
+      } else score = evaluation.technical.score;
+    } else if (
+      score === null ||
+      !Number.isInteger(evaluation.votes) ||
+      evaluation.votes <= 0
+    )
+      return false;
+  }
   entry.status = skip ? "skipped" : "finished";
   entry.score = skip ? null : normalizeScore(score);
   entry.scoreSource =
-    entry.score === null
-      ? undefined
-      : evaluation?.source === "audience" &&
-          Number.isInteger(evaluation.votes) &&
-          evaluation.votes > 0
-        ? "audience"
-        : "manual";
+    entry.score === null ? undefined : (evaluation?.source ?? "manual");
   entry.voteCount =
-    entry.scoreSource === "audience" ? evaluation?.votes : undefined;
+    !skip && evaluation && "votes" in evaluation ? evaluation.votes : undefined;
+  entry.technical =
+    !skip && evaluation && "technical" in evaluation
+      ? {
+          ...evaluation.technical,
+          weights: { ...evaluation.technical.weights },
+        }
+      : undefined;
+  entry.audienceScore =
+    !skip && evaluation?.source === "hybrid"
+      ? evaluation.audienceScore
+      : undefined;
   session.activeId = null;
   return true;
 }
@@ -202,19 +242,50 @@ function normalizeEntry(value: unknown): Entry | null {
             : {}),
         }
       : null;
+  const score = status === "finished" ? normalizeScore(e.score) : null;
+  const votes =
+    Number.isInteger(e.voteCount) && e.voteCount! > 0 ? e.voteCount : undefined;
+  let metadata: Partial<Entry> =
+    score === null ? {} : { scoreSource: "manual" };
+  let restoredScore = score;
+  if (score !== null && e.scoreSource === "audience" && votes)
+    metadata = { scoreSource: "audience", voteCount: votes };
+  if (
+    score !== null &&
+    (e.scoreSource === "technical" || e.scoreSource === "hybrid")
+  ) {
+    const t = e.technical;
+    if (
+      validTechnical(t, song?.id) &&
+      e.scoreSource === "technical" &&
+      t.score === score
+    )
+      metadata = { scoreSource: "technical", technical: t };
+    else if (
+      validTechnical(t, song?.id) &&
+      e.scoreSource === "hybrid" &&
+      votes &&
+      normalizeScore(e.audienceScore) !== null &&
+      hybridScore(t.score, e.audienceScore!) === score
+    )
+      metadata = {
+        scoreSource: "hybrid",
+        technical: t,
+        voteCount: votes,
+        audienceScore: e.audienceScore,
+      };
+    else {
+      restoredScore = null;
+      metadata = {};
+    }
+  }
   return {
     id: e.id,
     singer: cleanName(e.singer),
     song,
     status,
-    score: status === "finished" ? normalizeScore(e.score) : null,
-    ...(status === "finished" && normalizeScore(e.score) !== null
-      ? e.scoreSource === "audience" &&
-        Number.isInteger(e.voteCount) &&
-        e.voteCount! > 0
-        ? { scoreSource: "audience" as const, voteCount: e.voteCount }
-        : { scoreSource: "manual" as const }
-      : {}),
+    score: restoredScore,
+    ...metadata,
     ...(typeof e.legacyTitle === "string"
       ? { legacyTitle: cleanTitle(e.legacyTitle) }
       : {}),
