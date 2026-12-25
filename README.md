@@ -1,4 +1,4 @@
-# Karaoke Star — Studio 2.1
+# Karaoke Star — Studio 2.2
 
 Painel de karaokê em português para organizar repertório, cantores e rodadas. A fundação usa Vue 3, TypeScript, Pinia, Vite e funções Netlify. O microfone convencional permanece conectado ao equipamento de som; o navegador pode monitorar uma entrada de áudio sem devolver a voz para a saída.
 
@@ -32,6 +32,7 @@ Por solicitação do proprietário, a publicação de homologação mantém temp
 - Estúdio responsivo em PT-BR, fila editável e reordenável, catálogo pesquisável, player oficial e histórico local.
 - Uma apresentação ativa por vez; quem não tem música pode entrar na fila e escolher depois.
 - Notas manuais ou do público, explicitamente identificadas; sem avaliação, não há ranking inventado.
+- Telão em janela independente no mesmo navegador, controles exclusivos, identidade do evento e pódio com empates. PWA instalável com cache limitado ao shell.
 - Salas interativas com QR Code, pedidos moderados, fila compartilhada e votação de 1 a 5 estrelas, com atualização periódica.
 - O catálogo possui paginação, limite de 500 itens por consulta, deduplicação e tratamento de erros. A função só retorna metadados.
 - O microfone convencional pode ser monitorado, sem gravar, transmitir ou reproduzir a voz pelo navegador.
@@ -39,6 +40,6 @@ Por solicitação do proprietário, a publicação de homologação mantém temp
 
 ## Escopo
 
-A versão 2.1 implementa salas remotas e votação por QR Code. Não implementa pitch scoring, microfone pelo celular, duetos, segunda tela independente ou PWA instalável. O fluxo antigo de votação local não é exposto no build. As mídias e imagens legadas permanecem no histórico/repositorio, mas não são publicadas pelo build novo. O aplicativo não baixa, separa nem transforma áudio de vídeos; utilize somente conteúdos que você esteja autorizado a reproduzir.
+A versão 2.2 implementa salas remotas, votação por QR Code, telão independente no mesmo computador e PWA instalável. Não implementa pitch scoring, microfone pelo celular, duetos ou reprodução remota em dispositivo distinto. O fluxo antigo de votação local não é exposto no build. As mídias e imagens legadas permanecem no histórico/repositorio, mas não são publicadas pelo build novo. O aplicativo não baixa, separa nem transforma áudio de vídeos; utilize somente conteúdos que você esteja autorizado a reproduzir.
 
-Veja [salas interativas e homologação](docs/fase-2-salas.md), [arquitetura e operação](docs/fundacao-2.0.md) e [checklist de validação](docs/validacao.md).
+Veja [telão e PWA](docs/fase-3-tela.md), [salas interativas e homologação](docs/fase-2-salas.md), [arquitetura e operação](docs/fundacao-2.0.md) e [checklist de validação](docs/validacao.md).

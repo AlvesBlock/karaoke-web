@@ -2,7 +2,11 @@ import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
 import GuestApp from "./GuestApp.vue";
+import ScreenApp from "./ScreenApp.vue";
+import { registerPwa } from "./services/pwa";
 import "./style.css";
-createApp(new URLSearchParams(location.search).has("sala") ? GuestApp : App)
+const params = new URLSearchParams(location.search);
+createApp(params.has("tela") ? ScreenApp : params.has("sala") ? GuestApp : App)
   .use(createPinia())
   .mount("#app");
+registerPwa();
