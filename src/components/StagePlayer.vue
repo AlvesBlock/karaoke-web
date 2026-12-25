@@ -16,6 +16,7 @@ const props = defineProps<{
   videoId: string;
   command?: PlayerCommand | null;
   display?: boolean;
+  theater?: boolean;
 }>();
 const emit = defineEmits<{
   ended: [];
@@ -69,6 +70,7 @@ onMounted(async () => {
         onStateChange: (event) => {
           if (disposed) return;
           playing.value = event.data === 1;
+          if (playing.value) error.value = "";
           sampleTime();
           if (event.data === 0) emit("ended");
         },
@@ -176,7 +178,10 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="stage-player" :class="{ 'screen-player': display }">
+  <div
+    class="stage-player"
+    :class="{ 'screen-player': display, 'tv-player': theater }"
+  >
     <div ref="screen" class="player-screen">
       <div ref="host" class="player-host"></div>
       <div v-if="!ready && !error" class="player-overlay">
@@ -184,11 +189,20 @@ onBeforeUnmount(() => {
           >Conectando ao player…</span
         >
       </div>
-      <div v-if="error" class="player-message" role="alert">
+      <div v-if="error && !theater" class="player-message" role="alert">
         <CircleAlert :size="18" />{{ error }}
       </div>
     </div>
-    <div class="player-time">
+    <div
+      v-if="theater && ((ready && !playing) || error)"
+      class="tv-player-actions"
+    >
+      <p v-if="error" role="alert">{{ error }}</p>
+      <button v-if="ready && !playing" class="primary" @click="play">
+        <Play :size="18" /> Reproduzir
+      </button>
+    </div>
+    <div v-if="!theater" class="player-time">
       <span>{{ format(elapsed) }}</span
       ><progress
         :value="elapsed"
@@ -197,7 +211,7 @@ onBeforeUnmount(() => {
       ></progress
       ><span>{{ format(duration) }}</span>
     </div>
-    <div class="play-controls">
+    <div v-if="!theater" class="play-controls">
       <button
         class="primary"
         :disabled="!ready"

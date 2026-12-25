@@ -35,3 +35,13 @@ O relógio reportado pela TV via internet não é apropriado à avaliação voca
 - Testes unitários: autorização, convite único, expiração, projeção validada, concorrência, comandos, telemetria, desconexão e descarte de comandos antigos.
 - Playwright: dois contextos de navegador isolados simulando celular e TV, QR real gerado no cliente, catálogo/player fictícios, pareamento, fila, controles, nota manual, pódio e desconexão. Sem reprodução de música de terceiros.
 - Homologar em uma TV física: carregamento da rota, leitura de QR (celular e TV conectados à internet), tela cheia e foco pelo controle remoto, autoplay, vídeo autorizado, volume, atraso perceptível, votação, pódio e saída de áudio com microfone convencional. Testar também rede interrompida e novo pareamento.
+
+
+## Correção 2.4.1 · apresentação em tela inteira
+
+- O modo Smart TV ocupa todo o viewport durante a apresentação, sem o limite anterior de 48vh. Somente o modo remoto muda; o estúdio e o telão local mantêm seus controles.
+- A entrada em tela cheia nativa é solicitada com o clique em **Iniciar modo TV**, quando o navegador permite. Em navegadores sem suporte, o player preenche a área útil do navegador por CSS; a barra/sistema da TV depende do fabricante.
+- O iframe oficial continua com seus controles e preserva a proporção do conteúdo (barras pretas quando necessárias). Não há zoom ou recorte. Os controles personalizados são ocultados durante a reprodução; nos estados preparado/pausado e em bloqueio de autoplay, o botão Reproduzir na TV permanece disponível.
+- Ao terminar naturalmente, a interface retorna ao painel de avaliação, mantendo o player montado para um eventual reinício pelo anfitrião. A fila, o QR Code público e a votação continuam ativos; durante a música o QR é ocultado para não cobrir o vídeo, reaparecendo no painel quando a música termina.
+- A tela de pareamento usa layout horizontal em telas paisagem e QR de maior resolução, evitando o corte dos botões em resoluções típicas de televisão.
+- Homologação física: conferir tela inteira durante a reprodução e após pausa, vídeo com proporção diferente de 16:9, início manual se necessário, fim natural, retorno à fila/pódio, QR legível e ausência de rolagem. O teste automatizado utiliza player fictício; não testa suporte nativo de Fullscreen API de cada modelo.

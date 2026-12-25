@@ -388,7 +388,7 @@ export function useRemoteTv(
       url.hash = "pair=" + pair;
       pairLink.value = url.href;
       const data = await QRCode.toDataURL(url.href, {
-        width: 320,
+        width: 768,
         margin: 3,
         errorCorrectionLevel: "M",
       });
