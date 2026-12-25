@@ -30,7 +30,8 @@ const snapshot = ref<StageSnapshot | null>(null),
   command = ref<PlayerCommand | null>(null),
   qr = ref(""),
   connected = ref(false),
-  fullError = ref("");
+  fullError = ref(""),
+  tvEnded = ref(false);
 const tv = remoteTv ? useRemoteTv(snapshot, command, connected) : null;
 const tvQr = tv?.qr,
   tvPairLink = tv?.pairLink,
@@ -43,6 +44,10 @@ let channel: BroadcastChannel | null = null,
   lastSeen = 0;
 const performance = computed(() =>
   connected.value ? snapshot.value?.active : null,
+);
+// Keep the player mounted when the song finishes so a remote restart is still possible.
+const tvPresentation = computed(
+  () => remoteTv && !!performance.value?.videoId && !tvEnded.value,
 );
 const invite = computed(() => (connected.value ? snapshot.value?.invite : ""));
 watch(invite, async (link) => {
@@ -57,12 +62,14 @@ watch(invite, async (link) => {
       if (invite.value === link) qr.value = data;
     } catch {}
 });
-watch(
-  () => performance.value?.id,
-  () => {
-    command.value = null;
-  },
-);
+watch([() => performance.value?.id, () => performance.value?.videoId], () => {
+  command.value = null;
+  tvEnded.value = false;
+});
+watch(command, (value) => {
+  if (remoteTv && (value?.action === "play" || value?.action === "restart"))
+    tvEnded.value = false;
+});
 function leave() {
   connected.value = false;
   snapshot.value = null;
@@ -73,6 +80,7 @@ function send(type: string, extra: Record<string, unknown> = {}) {
 }
 function playerState(state: PlayerState) {
   if (tv) {
+    if (state.playing) tvEnded.value = false;
     tv.playerState(state);
     return;
   }
@@ -81,6 +89,7 @@ function playerState(state: PlayerState) {
 }
 function ended() {
   if (tv) {
+    tvEnded.value = true;
     tv.playerEnded();
     return;
   }
@@ -94,6 +103,19 @@ async function fullscreen() {
   } catch {
     fullError.value = "Use a opção de tela cheia do navegador.";
   }
+}
+function startTv() {
+  // Native fullscreen requires a local gesture. CSS theater mode works even
+  // when a Smart TV browser does not implement/allow the Fullscreen API.
+  if (
+    !document.fullscreenElement &&
+    document.documentElement.requestFullscreen
+  ) {
+    try {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    } catch {}
+  }
+  void tv?.start();
 }
 function heartbeat() {
   if (connected.value && Date.now() - lastSeen > LEASE_MS) leave();
@@ -134,9 +156,16 @@ onBeforeUnmount(() => {
 <template>
   <main
     class="screen-shell"
-    :class="'theme-' + (snapshot?.identity.theme ?? 'violet')"
+    :class="[
+      'theme-' + (snapshot?.identity.theme ?? 'violet'),
+      {
+        'smart-tv': remoteTv,
+        'smart-tv--pairing': remoteTv && !connected,
+        'smart-tv--presentation': tvPresentation,
+      },
+    ]"
   >
-    <header class="screen-header">
+    <header v-show="!tvPresentation" class="screen-header">
       <div class="screen-brand">
         <span class="brand-mark"><Mic :size="26" /></span>
         <div>
@@ -149,7 +178,7 @@ onBeforeUnmount(() => {
       <button
         v-if="remoteTv && connected && !performance"
         class="secondary"
-        @click="tv?.start()"
+        @click="startTv"
       >
         Novo pareamento
       </button>
@@ -157,34 +186,56 @@ onBeforeUnmount(() => {
         <Maximize :size="19" /> Tela cheia
       </button>
     </header>
-    <p v-if="fullError" class="error">{{ fullError }}</p>
+    <p v-if="fullError && !tvPresentation" class="error">{{ fullError }}</p>
     <section v-if="remoteTv && !connected" class="screen-welcome tv-pairing">
-      <Monitor :size="58" :stroke-width="1.2" />
-      <h1>{{ tvPaired ? "Aguardando o celular" : "Conectar Smart TV" }}</h1>
-      <template v-if="tvPairLink && !tvPaired">
-        <p>Escaneie o QR Code com o celular e confirme o pareamento.</p>
-        <a :href="tvPairLink" aria-label="Parear pelo celular" class="tv-qr"
-          ><img v-if="tvQr" :src="tvQr" alt="QR Code de pareamento da Smart TV"
-        /></a>
-        <p class="screen-muted">
-          O convite é de uso único e expira em 10 minutos.
-        </p>
-      </template>
-      <p v-else-if="tvPaired">
-        Mantenha o estúdio aberto no celular e a TV conectada à internet. Se
-        necessário, gere outro convite.
-      </p>
-      <p v-else>Use o celular para controlar músicas, fila, votos e pódio.</p>
-      <p v-if="tvError" class="error" role="alert">{{ tvError }}</p>
-      <button class="primary" :disabled="tvBusy" @click="tv?.start()">
-        {{
-          tvBusy
-            ? "Conectando…"
-            : tvStarted
-              ? "Novo pareamento"
-              : "Iniciar modo TV"
-        }}
-      </button>
+      <div
+        class="tv-pairing-content"
+        :class="{ 'tv-pairing-content--qr': tvPairLink && !tvPaired }"
+      >
+        <div class="tv-pairing-copy">
+          <Monitor
+            v-if="!tvPairLink || tvPaired"
+            :size="48"
+            :stroke-width="1.2"
+          />
+          <h1>{{ tvPaired ? "Aguardando o celular" : "Conectar Smart TV" }}</h1>
+          <template v-if="tvPairLink && !tvPaired">
+            <p>Escaneie o QR Code com o celular e confirme o pareamento.</p>
+            <p class="screen-muted">
+              O convite é de uso único e expira em 10 minutos.
+            </p>
+          </template>
+          <p v-else-if="tvPaired">
+            Mantenha o estúdio aberto no celular e a TV conectada à internet. Se
+            necessário, gere outro convite.
+          </p>
+          <p v-else>
+            Use o celular para controlar músicas, fila, votos e pódio.
+          </p>
+          <p v-if="tvError" class="error" role="alert">{{ tvError }}</p>
+          <button class="primary" :disabled="tvBusy" @click="startTv">
+            {{
+              tvBusy
+                ? "Conectando…"
+                : tvStarted
+                  ? "Novo pareamento"
+                  : "Iniciar modo TV"
+            }}
+          </button>
+        </div>
+        <a
+          v-if="tvPairLink && !tvPaired"
+          :href="tvPairLink"
+          aria-label="Parear pelo celular"
+          class="tv-qr"
+        >
+          <img
+            v-if="tvQr"
+            :src="tvQr"
+            alt="QR Code de pareamento da Smart TV"
+          />
+        </a>
+      </div>
     </section>
     <section v-else-if="!connected" class="screen-welcome">
       <Monitor :size="64" :stroke-width="1.2" />
@@ -194,8 +245,12 @@ onBeforeUnmount(() => {
       <p>Abra o telão pelo painel do anfitrião no mesmo navegador.</p>
     </section>
     <template v-else-if="snapshot">
-      <section v-if="performance?.videoId" class="screen-performance">
-        <div class="screen-performer">
+      <section
+        v-if="performance?.videoId"
+        v-show="!remoteTv || !tvEnded"
+        class="screen-performance"
+      >
+        <div v-if="!remoteTv" class="screen-performer">
           <span>NO PALCO</span>
           <h1>{{ performance.singer }}</h1>
           <p>{{ performance.title }}</p>
@@ -208,16 +263,34 @@ onBeforeUnmount(() => {
           :video-id="performance.videoId"
           :command="command"
           display
+          :theater="remoteTv"
           @state="playerState"
           @ended="ended"
         />
+        <div
+          v-if="!remoteTv && snapshot.ballot?.status === 'open'"
+          class="screen-vote"
+        >
+          <Star :size="24" /> Votação aberta ·
+          {{ snapshot.ballot.count }} voto(s)
+        </div>
+      </section>
+      <section
+        v-if="remoteTv && performance?.videoId && tvEnded"
+        class="screen-welcome tv-completed"
+      >
+        <div class="screen-glow"><Mic :size="64" :stroke-width="1.2" /></div>
+        <span class="screen-kicker">APRESENTAÇÃO CONCLUÍDA</span>
+        <h1>{{ performance.singer }}</h1>
+        <p>{{ performance.title }}</p>
+        <p class="screen-muted">Aguardando avaliação pelo anfitrião.</p>
         <div v-if="snapshot.ballot?.status === 'open'" class="screen-vote">
           <Star :size="24" /> Votação aberta ·
           {{ snapshot.ballot.count }} voto(s)
         </div>
       </section>
       <section
-        v-else-if="snapshot.podium"
+        v-else-if="!performance?.videoId && snapshot.podium"
         class="screen-podium"
         :key="snapshot.podium.round"
       >
@@ -259,7 +332,7 @@ onBeforeUnmount(() => {
           Exibindo as 10 primeiras apresentações avaliadas.
         </p>
       </section>
-      <section v-else class="screen-welcome">
+      <section v-else-if="!performance?.videoId" class="screen-welcome">
         <div class="screen-glow"><Music2 :size="72" :stroke-width="1.2" /></div>
         <span class="screen-kicker">{{
           snapshot.next.length ? "PRÓXIMA APRESENTAÇÃO" : "O PALCO É SEU"
@@ -269,7 +342,7 @@ onBeforeUnmount(() => {
           {{ snapshot.next[0]?.title ?? "Escolha sua música e entre na fila." }}
         </p>
       </section>
-      <footer class="screen-footer">
+      <footer v-show="!tvPresentation" class="screen-footer">
         <div v-if="snapshot.next.length" class="screen-next">
           <span>NA FILA</span>
           <div v-for="(entry, i) in snapshot.next.slice(0, 3)" :key="entry.id">

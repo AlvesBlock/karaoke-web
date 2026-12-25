@@ -1,12 +1,20 @@
 import { test, expect } from "@playwright/test";
 import { createRemoteStageHandler } from "../../server/remote-stage.mjs";
 import { MemoryStore } from "../fixtures/memory-store.js";
-test("Smart TV e celular em contextos separados: QR, controle, nota, pódio e desconexão", async ({
+test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela inteira, bloqueio de autoplay, fim natural, pódio e desconexão", async ({
   browser,
 }) => {
-  test.setTimeout(70000);
+  test.setTimeout(90000);
   const phone = await browser.newContext(),
-    tv = await browser.newContext();
+    tv = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  // Simulate a TV browser without native fullscreen support. The CSS layout
+  // must still fill the available viewport after a rejected request.
+  await tv.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => {
+      window.__fullscreenRequested = true;
+      return Promise.reject(new Error("Fullscreen unavailable"));
+    };
+  });
   const handler = createRemoteStageHandler({ store: new MemoryStore() });
   for (const ctx of [phone, tv]) {
     await ctx.route("**/.netlify/functions/remote-stage", async (route) => {
@@ -36,7 +44,7 @@ test("Smart TV e celular em contextos separados: QR, controle, nota, pódio e de
       route.fulfill({
         contentType: "application/javascript",
         body: `
-    window.YT={Player:class {constructor(el,o){this.o=o;this.el=el;el.dataset.testPlayer="true";setTimeout(()=>o.events.onReady({target:this}),0)}cueVideoById(){}setVolume(v){this.el.dataset.volume=v}getCurrentTime(){return 20}getDuration(){return 180}playVideo(){this.o.events.onStateChange({data:1,target:this})}pauseVideo(){this.o.events.onStateChange({data:2,target:this})}stopVideo(){this.o.events.onStateChange({data:2,target:this})}seekTo(){}destroy(){}}};window.onYouTubeIframeAPIReady();`,
+    window.YT={Player:class {constructor(el,o){this.o=o;this.el=el;el.dataset.testPlayer="true";window.__finishMock=()=>o.events.onStateChange({data:0,target:this});setTimeout(()=>o.events.onReady({target:this}),0)}cueVideoById(){}setVolume(v){this.el.dataset.volume=v}getCurrentTime(){return 20}getDuration(){return 180}playVideo(){if(!this.attempted){this.attempted=true;this.o.events.onAutoplayBlocked();return}this.o.events.onStateChange({data:1,target:this})}pauseVideo(){this.o.events.onStateChange({data:2,target:this})}stopVideo(){this.o.events.onStateChange({data:2,target:this})}seekTo(){}destroy(){}}};window.onYouTubeIframeAPIReady();`,
       }),
     );
   }
@@ -47,6 +55,30 @@ test("Smart TV e celular em contextos separados: QR, controle, nota, pódio e de
   await expect(
     screen.getByAltText("QR Code de pareamento da Smart TV"),
   ).toBeVisible();
+  expect(await screen.evaluate(() => window.__fullscreenRequested)).toBe(true);
+  for (const viewport of [
+    { width: 960, height: 540 },
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 3840, height: 2160 },
+  ]) {
+    await screen.setViewportSize(viewport);
+    const qrBox = await screen
+      .getByAltText("QR Code de pareamento da Smart TV")
+      .boundingBox();
+    const buttonBox = await screen
+      .getByRole("button", { name: "Novo pareamento" })
+      .boundingBox();
+    expect(qrBox.y + qrBox.height).toBeLessThanOrEqual(viewport.height);
+    expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(viewport.height);
+    expect(
+      await screen.evaluate(() => document.documentElement.scrollHeight),
+    ).toBeLessThanOrEqual(viewport.height);
+    expect(
+      await screen.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(viewport.width);
+  }
+  await screen.setViewportSize({ width: 1280, height: 720 });
   const link = await screen
     .getByRole("link", { name: "Parear pelo celular" })
     .getAttribute("href");
@@ -81,9 +113,38 @@ test("Smart TV e celular em contextos separados: QR, controle, nota, pódio e de
   const play = page.getByRole("button", { name: "Reproduzir", exact: true });
   await expect(play).toBeEnabled({ timeout: 12000 });
   await play.click();
+  await expect(screen.getByRole("alert")).toContainText(
+    "A reprodução automática foi bloqueada",
+    { timeout: 10000 },
+  );
+  // A click on the TV remains possible when remote autoplay is rejected.
+  await screen.getByRole("button", { name: "Reproduzir", exact: true }).click();
   await expect(
-    screen.getByRole("button", { name: "Pausar", exact: true }),
+    page.getByRole("button", { name: "Pausar", exact: true }),
   ).toBeVisible({ timeout: 10000 });
+  await expect(screen.locator(".tv-player-actions")).toHaveCount(0);
+  await expect(screen.locator(".screen-header")).not.toBeVisible();
+  await expect(screen.locator(".screen-footer")).not.toBeVisible();
+  for (const viewport of [
+    { width: 960, height: 540 },
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 3840, height: 2160 },
+  ]) {
+    await screen.setViewportSize(viewport);
+    const box = await screen.locator("[data-test-player]").boundingBox();
+    expect(Math.abs(box.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y)).toBeLessThanOrEqual(1);
+    expect(box.width).toBeCloseTo(viewport.width, 0);
+    expect(box.height).toBeCloseTo(viewport.height, 0);
+    expect(
+      await screen.evaluate(() => document.documentElement.scrollHeight),
+    ).toBeLessThanOrEqual(viewport.height);
+    expect(
+      await screen.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(viewport.width);
+  }
+  await screen.setViewportSize({ width: 1280, height: 720 });
   await page
     .getByRole("button", { name: "Pausar", exact: true })
     .click({ timeout: 10000 });
@@ -96,7 +157,23 @@ test("Smart TV e celular em contextos separados: QR, controle, nota, pódio e de
     "37",
     { timeout: 10000 },
   );
-  await page.getByRole("button", { name: "Encerrar apresentação" }).click();
+  await page.getByRole("button", { name: "Reproduzir", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Pausar", exact: true }),
+  ).toBeVisible({ timeout: 10000 });
+  await screen.evaluate(() => window.__finishMock());
+  await expect(screen.getByText("APRESENTAÇÃO CONCLUÍDA")).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(screen.locator("[data-test-player]")).not.toBeVisible();
+  await expect(screen.locator(".screen-header")).toBeVisible();
+  // End event opens evaluation on the mobile host; the TV remains on the event panel.
+  await expect(page.getByLabel("Nota manual (opcional, 0–100)")).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(
+    screen.getByText("Aguardando avaliação pelo anfitrião."),
+  ).toBeVisible();
   await page.getByLabel("Nota manual (opcional, 0–100)").fill("95");
   await page.getByRole("button", { name: "Concluir", exact: true }).click();
   await expect(screen.locator("[data-test-player]")).toHaveCount(0, {

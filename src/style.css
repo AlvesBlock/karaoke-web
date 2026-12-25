@@ -2299,15 +2299,135 @@ footer {
 .tv-url {
   overflow-wrap: anywhere;
 }
+/* Keep the Smart TV within its available viewport; the browser fullscreen
+   API is optional. Never zoom/crop the video or cover the provider controls. */
+.smart-tv {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.smart-tv--presentation {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: #000;
+}
+.smart-tv--presentation .screen-performance {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 0;
+  gap: 0;
+}
+.smart-tv--presentation .tv-player {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  background: #000;
+}
+.smart-tv--presentation .tv-player .player-screen {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+}
+.tv-player .player-host,
+.tv-player .player-screen iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.tv-player-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 8px 16px;
+  background: #15151d;
+  text-align: center;
+}
+.tv-player-actions p {
+  color: #ffc7ca;
+  font-size: clamp(14px, 2vh, 20px);
+}
+.tv-player-actions .primary {
+  min-height: 42px;
+}
+.smart-tv--pairing {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: clamp(10px, 2.5vh, 30px) clamp(14px, 3vw, 56px);
+  gap: clamp(8px, 1.5vh, 18px);
+  overflow: auto;
+}
+.smart-tv--pairing .screen-header {
+  flex-shrink: 0;
+}
 .tv-pairing {
-  gap: 16px;
-  padding: 24px 12px;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+.tv-pairing-content {
+  width: min(100%, 1440px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(16px, 5vw, 80px);
+}
+.tv-pairing-content--qr {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  justify-items: center;
+}
+.tv-pairing-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: clamp(8px, 2vh, 22px);
+}
+.tv-pairing-content--qr .tv-pairing-copy {
+  align-items: flex-start;
+  text-align: left;
+}
+.tv-pairing h1 {
+  font-size: clamp(26px, 6.4vh, 82px);
+  line-height: 1.08;
+}
+.tv-pairing p {
+  font-size: clamp(15px, 2.9vh, 30px);
+  line-height: 1.4;
+}
+.tv-pairing p.screen-muted {
+  font-size: clamp(12px, 2vh, 21px);
+}
+.tv-pairing p.error {
+  font-size: clamp(12px, 2vh, 21px);
+  margin: 0;
+  color: #ffb0b5;
 }
 .tv-pairing .tv-qr {
   display: block;
-  width: min(320px, 70vw, 42vh);
+  width: min(560px, 56vh, 36vw);
   aspect-ratio: 1;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   background: #fff;
 }
@@ -2317,11 +2437,26 @@ footer {
   height: 100%;
 }
 .tv-pairing button {
-  min-height: 52px;
-  font-size: 1rem;
+  min-height: clamp(36px, 6vh, 64px);
+  font-size: clamp(14px, 2.5vh, 20px);
 }
 .tv-pairing button:focus-visible,
+.tv-player-actions button:focus-visible,
 .screen-header button:focus-visible {
   outline: 3px solid #e1d6ff;
   outline-offset: 4px;
+}
+@media (orientation: portrait) {
+  .tv-pairing-content--qr {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tv-pairing-content--qr .tv-pairing-copy {
+    align-items: center;
+    text-align: center;
+  }
+  .tv-pairing .tv-qr {
+    width: min(340px, 35vh, 70vw);
+  }
 }
