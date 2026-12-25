@@ -1,0 +1,842 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from "vue";
+import {
+  AudioLines,
+  ArrowDown,
+  ArrowUp,
+  CircleHelp,
+  Disc3,
+  History,
+  LayoutDashboard,
+  LibraryBig,
+  ListMusic,
+  Menu,
+  Mic,
+  Music2,
+  Play,
+  Plus,
+  Radio,
+  Search,
+  Settings,
+  Trash2,
+  Trophy,
+  X,
+  Check,
+  Pencil,
+  SkipForward,
+  ChevronRight,
+  RefreshCw,
+} from "lucide-vue-next";
+import StagePlayer from "./components/StagePlayer.vue";
+import MicMonitor from "./components/MicMonitor.vue";
+import { useSession } from "./stores/session";
+import {
+  cleanTitle,
+  normalizeScore,
+  ranking,
+  videoIdFromInput,
+  type Entry,
+  type Song,
+} from "./domain/session";
+import { loadCatalog, type CatalogStatus } from "./services/catalog";
+const session = useSession();
+const page = ref<"studio" | "catalog" | "history" | "settings">("studio");
+const nav = [
+  { id: "studio", label: "Estúdio", icon: LayoutDashboard },
+  { id: "catalog", label: "Repertório", icon: LibraryBig },
+  { id: "history", label: "Histórico", icon: History },
+  { id: "settings", label: "Configurações", icon: Settings },
+] as const;
+const mobileNav = ref(false);
+const songs = ref<Song[]>([]),
+  catalogStatus = ref<CatalogStatus>("idle"),
+  catalogError = ref(""),
+  truncated = ref(false);
+const query = ref("");
+const filteredSongs = computed(() =>
+  songs.value.filter((s) =>
+    s.title
+      .toLocaleLowerCase("pt-BR")
+      .includes(query.value.trim().toLocaleLowerCase("pt-BR")),
+  ),
+);
+const notice = ref("");
+const modal = ref<"entry" | "finish" | "archive" | null>(null);
+const editing = ref<string | null>(null),
+  singer = ref(""),
+  choice = ref(""),
+  manualId = ref(""),
+  manualTitle = ref(""),
+  authorized = ref(false),
+  formError = ref(""),
+  scoreInput = ref("");
+const dialog = ref<HTMLDialogElement | null>(null);
+let returnFocus: HTMLElement | null = null;
+let requestId = 0;
+async function refreshCatalog() {
+  const request = ++requestId;
+  catalogStatus.value = "loading";
+  catalogError.value = "";
+  try {
+    const result = await loadCatalog();
+    if (request !== requestId) return;
+    songs.value = result.songs;
+    truncated.value = result.truncated;
+    catalogStatus.value = "ready";
+  } catch (err) {
+    if (request !== requestId) return;
+    catalogStatus.value = "error";
+    catalogError.value =
+      err instanceof Error ? err.message : "Falha no catálogo.";
+  }
+}
+onMounted(refreshCatalog);
+function navigate(target: typeof page.value) {
+  page.value = target;
+  mobileNav.value = false;
+}
+async function openModal(kind: typeof modal.value) {
+  returnFocus =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  modal.value = kind;
+  formError.value = "";
+  await nextTick();
+  if (dialog.value && !dialog.value.open) dialog.value.showModal();
+}
+function closeModal() {
+  if (dialog.value?.open) dialog.value.close();
+  modal.value = null;
+  returnFocus?.focus();
+}
+function queueModal(song?: Song, entry?: Entry) {
+  editing.value = entry?.id ?? null;
+  singer.value = entry?.singer ?? "";
+  choice.value = song?.id ?? entry?.song?.id ?? "";
+  manualId.value = "";
+  manualTitle.value = entry?.legacyTitle ?? "";
+  authorized.value = false;
+  if (entry?.song && !songs.value.some((s) => s.id === entry.song?.id)) {
+    choice.value = "manual";
+    manualId.value = entry.song.id;
+    manualTitle.value = entry.song.title;
+    authorized.value = true;
+  }
+  void openModal("entry");
+}
+function submitEntry() {
+  if (!singer.value.trim()) {
+    formError.value = "Informe o nome do cantor.";
+    return;
+  }
+  let song = songs.value.find((s) => s.id === choice.value) ?? null;
+  if (choice.value === "manual") {
+    const id = videoIdFromInput(manualId.value);
+    if (!id || !cleanTitle(manualTitle.value) || !authorized.value) {
+      formError.value =
+        "Informe título, link ou ID válido e confirme a autorização de uso.";
+      return;
+    }
+    song = { id, title: cleanTitle(manualTitle.value) };
+  }
+  if (choice.value && choice.value !== "manual" && !song) {
+    formError.value = "Selecione novamente a música.";
+    return;
+  }
+  const success = editing.value
+    ? session.edit(editing.value, singer.value, song)
+    : session.add(singer.value, song);
+  if (!success) {
+    formError.value = "Não foi possível salvar a apresentação.";
+    return;
+  }
+  notice.value = editing.value
+    ? "Apresentação atualizada."
+    : "Cantor adicionado à fila.";
+  closeModal();
+  navigate("studio");
+}
+function begin(entry: Entry) {
+  if (!entry.song) {
+    queueModal(undefined, entry);
+    return;
+  }
+  if (session.begin(entry.id)) {
+    notice.value =
+      "Apresentação preparada. Inicie a reprodução quando o cantor estiver pronto.";
+    navigate("studio");
+  }
+}
+function finishDialog() {
+  if (!session.active) return;
+  scoreInput.value = "";
+  void openModal("finish");
+}
+function finish(skip = false) {
+  let score: number | null = null;
+  if (!skip && scoreInput.value !== "") {
+    score = normalizeScore(Number(scoreInput.value));
+    if (score === null) {
+      formError.value = "Informe uma nota de 0 a 100 ou deixe em branco.";
+      return;
+    }
+  }
+  if (session.finish(score, skip)) {
+    notice.value = skip ? "Apresentação pulada." : "Apresentação encerrada.";
+    closeModal();
+  }
+}
+function archive() {
+  if (session.archive()) {
+    notice.value = "Rodada arquivada. Uma nova rodada está pronta.";
+    closeModal();
+    navigate("history");
+  } else
+    formError.value = "Encerre ou remova os itens pendentes antes de arquivar.";
+}
+function statusLabel(e: Entry) {
+  return {
+    waiting: "Na fila",
+    performing: "No palco",
+    finished: "Concluída",
+    skipped: "Pulada",
+  }[e.status];
+}
+const canArchive = computed(
+  () =>
+    session.state.entries.length > 0 &&
+    !session.active &&
+    !session.waiting.length,
+);
+const title = computed(
+  () =>
+    ({
+      studio: "Estúdio",
+      catalog: "Repertório",
+      history: "Histórico",
+      settings: "Configurações",
+    })[page.value],
+);
+const date = (iso: string) =>
+  iso
+    ? new Date(iso).toLocaleString("pt-BR", {
+        dateStyle: "short",
+        timeStyle: "short",
+      })
+    : "Data não registrada";
+</script>
+<template>
+  <div class="app-shell">
+    <aside class="sidebar" :class="{ open: mobileNav }">
+      <a class="brand" href="/" @click.prevent="navigate('studio')"
+        ><span class="brand-mark"><Mic :size="24" /></span
+        ><span class="brand-name"
+          >Karaoke<span>Star</span><small>STUDIO</small></span
+        ></a
+      >
+      <div class="nav-label">CONTROLE</div>
+      <nav aria-label="Navegação principal">
+        <button
+          v-for="item in nav"
+          :key="item.id"
+          :class="{ selected: page === item.id }"
+          :aria-current="page === item.id ? 'page' : undefined"
+          @click="navigate(item.id)"
+        >
+          <component :is="item.icon" :size="19" />{{ item.label
+          }}<ChevronRight
+            v-if="page === item.id"
+            :size="15"
+            class="nav-chevron"
+          />
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span class="online-dot"></span>
+        <div>
+          <strong>Modo local</strong><small>Seus dados neste navegador</small>
+        </div>
+      </div>
+    </aside>
+    <button
+      v-if="mobileNav"
+      class="nav-scrim"
+      aria-label="Fechar menu"
+      @click="mobileNav = false"
+    ></button>
+    <main>
+      <header class="topbar">
+        <div class="top-title">
+          <button
+            class="icon-btn hamburger"
+            aria-label="Abrir menu"
+            @click="mobileNav = !mobileNav"
+          >
+            <Menu :size="21" /></button
+          ><span>{{ title }}</span>
+        </div>
+        <div class="top-actions">
+          <span class="status-pill"
+            ><span class="online-dot"></span> Sessão local</span
+          ><button class="primary compact" @click="queueModal()">
+            <Plus :size="18" /> <span>Adicionar cantor</span>
+          </button>
+        </div>
+      </header>
+      <div class="content">
+        <div class="page-intro">
+          <div>
+            <h1>{{ page === "studio" ? "Estúdio de karaokê" : title }}</h1>
+            <p>
+              {{
+                {
+                  studio: "Organize a fila e conduza a próxima apresentação.",
+                  catalog:
+                    "Encontre as músicas autorizadas e prepare as apresentações.",
+                  history: "Revise as rodadas e as notas registradas.",
+                  settings: "Configure o ambiente de apresentação.",
+                }[page]
+              }}
+            </p>
+          </div>
+          <button
+            v-if="page === 'studio'"
+            class="secondary"
+            :disabled="!canArchive"
+            @click="openModal('archive')"
+          >
+            <Trophy :size="17" /> Encerrar rodada
+          </button>
+        </div>
+        <div v-if="session.persistenceError" role="alert" class="banner error">
+          O armazenamento local não está disponível. Não feche a página antes de
+          concluir o evento.
+        </div>
+        <div v-if="notice" role="status" class="banner">
+          <Check :size="17" /> {{ notice
+          }}<button
+            class="plain"
+            aria-label="Dispensar aviso"
+            @click="notice = ''"
+          >
+            <X :size="17" />
+          </button>
+        </div>
+        <template v-if="page === 'studio'">
+          <div class="stats">
+            <div class="stat">
+              <span class="stat-icon violet"><ListMusic :size="21" /></span>
+              <div>
+                <small>Na fila</small
+                ><strong>{{ session.waiting.length }}</strong>
+              </div>
+            </div>
+            <div class="stat">
+              <span class="stat-icon cyan"><Mic :size="21" /></span>
+              <div>
+                <small>No palco</small
+                ><strong>{{ session.active ? 1 : 0 }}</strong>
+              </div>
+            </div>
+            <div class="stat">
+              <span class="stat-icon green"><Check :size="21" /></span>
+              <div>
+                <small>Concluídas</small
+                ><strong>{{ session.completed.length }}</strong>
+              </div>
+            </div>
+            <div class="stat">
+              <span class="stat-icon amber"><Trophy :size="21" /></span>
+              <div>
+                <small>Rodadas encerradas</small
+                ><strong>{{
+                  session.state.history.filter((r) => !r.legacy).length
+                }}</strong>
+              </div>
+            </div>
+          </div>
+          <div class="studio-grid">
+            <section class="panel stage">
+              <div class="panel-head">
+                <div class="icon-tile"><Radio :size="20" /></div>
+                <div>
+                  <h2>Palco</h2>
+                  <p>
+                    {{
+                      session.active
+                        ? "Apresentação selecionada"
+                        : session.state.roundName
+                    }}
+                  </p>
+                </div>
+                <span class="status-pill" :class="{ live: session.active }">{{
+                  session.active ? "Preparado" : "Aguardando"
+                }}</span>
+              </div>
+              <template v-if="session.active && session.active.song">
+                <div class="performer">
+                  <div>
+                    <p>NO PALCO</p>
+                    <h3>{{ session.active.singer }}</h3>
+                    <span>{{ session.active.song.title }}</span>
+                  </div>
+                </div>
+                <StagePlayer
+                  :key="session.active.id + session.active.song.id"
+                  :video-id="session.active.song.id"
+                  @ended="finishDialog"
+                  @failed="notice = ''"
+                />
+                <div class="stage-actions">
+                  <button
+                    class="secondary"
+                    @click="
+                      session.cancel();
+                      notice = 'Apresentação devolvida à fila.';
+                    "
+                  >
+                    <SkipForward :size="17" /> Devolver à fila</button
+                  ><button class="primary" @click="finishDialog">
+                    <Check :size="17" /> Encerrar apresentação
+                  </button>
+                </div>
+              </template>
+              <div v-else class="stage-empty">
+                <div class="stage-orbit">
+                  <div class="stage-mic">
+                    <Mic :size="64" :stroke-width="1.2" />
+                  </div>
+                </div>
+                <h3>O palco está pronto.</h3>
+                <p>
+                  Adicione um cantor à fila e prepare a próxima apresentação.
+                </p>
+                <button
+                  v-if="session.waiting[0]"
+                  class="primary"
+                  @click="begin(session.waiting[0])"
+                >
+                  <Play :size="18" /> Preparar próximo</button
+                ><button v-else class="primary" @click="queueModal()">
+                  <Plus :size="18" /> Adicionar cantor
+                </button>
+              </div>
+            </section>
+            <section class="panel queue">
+              <div class="panel-head">
+                <div class="icon-tile"><ListMusic :size="20" /></div>
+                <div>
+                  <h2>Fila de apresentações</h2>
+                  <p>
+                    {{ session.state.roundName }} ·
+                    {{ session.state.entries.length }} item(ns)
+                  </p>
+                </div>
+                <button
+                  class="icon-btn"
+                  title="Adicionar à fila"
+                  aria-label="Adicionar à fila"
+                  @click="queueModal()"
+                >
+                  <Plus :size="20" />
+                </button>
+              </div>
+              <div
+                v-if="!session.state.entries.length"
+                class="empty queue-empty"
+              >
+                <ListMusic :size="40" :stroke-width="1.4" />
+                <h3>Ninguém na fila ainda</h3>
+                <p>Adicione os cantores e escolha suas músicas.</p>
+                <button class="secondary" @click="queueModal()">
+                  <Plus :size="17" /> Nova apresentação
+                </button>
+              </div>
+              <div v-else class="queue-entries">
+                <article
+                  v-for="(entry, index) in session.state.entries"
+                  :key="entry.id"
+                  class="queue-entry"
+                  :class="{ active: entry.status === 'performing' }"
+                >
+                  <div class="entry-position">{{ index + 1 }}</div>
+                  <div class="entry-main">
+                    <strong>{{ entry.singer }}</strong
+                    ><span>{{
+                      entry.song?.title ||
+                      entry.legacyTitle ||
+                      "Música a definir"
+                    }}</span
+                    ><small :class="'entry-status ' + entry.status"
+                      >{{ statusLabel(entry)
+                      }}<template v-if="entry.score !== null">
+                        · {{ entry.score }} pts (manual)</template
+                      ><template v-else-if="entry.status === 'finished'">
+                        · Sem nota</template
+                      ></small
+                    >
+                  </div>
+                  <div v-if="entry.status === 'waiting'" class="queue-actions">
+                    <button
+                      class="icon-btn"
+                      title="Mover para cima"
+                      :aria-label="'Subir ' + entry.singer"
+                      :disabled="session.waiting[0]?.id === entry.id"
+                      @click="session.move(entry.id, -1)"
+                    >
+                      <ArrowUp :size="15" /></button
+                    ><button
+                      class="icon-btn"
+                      title="Mover para baixo"
+                      :aria-label="'Descer ' + entry.singer"
+                      :disabled="session.waiting.at(-1)?.id === entry.id"
+                      @click="session.move(entry.id, 1)"
+                    >
+                      <ArrowDown :size="15" /></button
+                    ><button
+                      class="icon-btn"
+                      title="Editar"
+                      :aria-label="'Editar ' + entry.singer"
+                      @click="queueModal(undefined, entry)"
+                    >
+                      <Pencil :size="15" /></button
+                    ><button
+                      class="icon-btn danger"
+                      title="Remover"
+                      :aria-label="'Remover ' + entry.singer"
+                      @click="session.remove(entry.id)"
+                    >
+                      <Trash2 :size="15" /></button
+                    ><button
+                      class="icon-btn accent"
+                      :title="entry.song ? 'Preparar' : 'Escolher música'"
+                      :aria-label="'Preparar ' + entry.singer"
+                      :disabled="!!session.active"
+                      @click="begin(entry)"
+                    >
+                      <Play :size="17" />
+                    </button>
+                  </div>
+                </article>
+              </div>
+              <div class="queue-footer">
+                <button class="secondary full" @click="queueModal()">
+                  <Plus :size="18" /> Adicionar à fila</button
+                ><button class="plain full" @click="navigate('catalog')">
+                  <LibraryBig :size="17" /> Abrir repertório
+                  <ChevronRight :size="16" />
+                </button>
+              </div>
+            </section>
+            <MicMonitor />
+          </div>
+        </template>
+        <template v-else-if="page === 'catalog'">
+          <section class="panel catalog-panel">
+            <div class="catalog-toolbar">
+              <label class="search"
+                ><Search :size="19" /><input
+                  v-model="query"
+                  placeholder="Buscar música ou artista"
+                  aria-label="Buscar no repertório" /></label
+              ><button
+                class="secondary"
+                @click="refreshCatalog"
+                :disabled="catalogStatus === 'loading'"
+              >
+                <RefreshCw
+                  :size="17"
+                  :class="{ spin: catalogStatus === 'loading' }"
+                />
+                Atualizar</button
+              ><button
+                class="primary"
+                @click="
+                  queueModal();
+                  choice = 'manual';
+                "
+              >
+                <Plus :size="18" /> Vídeo autorizado
+              </button>
+            </div>
+            <p v-if="truncated" class="hint">
+              O catálogo foi limitado a 500 resultados nesta consulta.
+            </p>
+            <div v-if="catalogStatus === 'loading'" class="empty">
+              <Disc3 :size="40" class="spin" />
+              <p>Carregando repertório…</p>
+            </div>
+            <div v-else-if="catalogStatus === 'error'" class="empty">
+              <Music2 :size="40" />
+              <h3>Repertório indisponível</h3>
+              <p>{{ catalogError }}</p>
+              <button
+                class="secondary"
+                @click="
+                  queueModal();
+                  choice = 'manual';
+                "
+              >
+                Adicionar vídeo autorizado
+              </button>
+            </div>
+            <div v-else-if="!filteredSongs.length" class="empty">
+              <Search :size="40" />
+              <h3>Nenhum resultado</h3>
+              <p>Altere a busca ou adicione um vídeo autorizado.</p>
+            </div>
+            <div v-else class="song-grid">
+              <article
+                v-for="song in filteredSongs"
+                :key="song.id"
+                class="song-card"
+              >
+                <div class="song-image">
+                  <img
+                    v-if="song.thumbnail"
+                    :src="song.thumbnail"
+                    alt=""
+                    loading="lazy"
+                  /><Music2 v-else :size="35" />
+                </div>
+                <div class="song-details">
+                  <strong>{{ song.title }}</strong
+                  ><button class="secondary full" @click="queueModal(song)">
+                    <Plus :size="17" /> Adicionar à fila
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+        </template>
+        <template v-else-if="page === 'history'">
+          <section v-if="!session.state.history.length" class="panel empty">
+            <History :size="43" />
+            <h3>Nenhuma rodada encerrada</h3>
+            <p>
+              Ao finalizar uma rodada, seu histórico estará disponível aqui.
+            </p>
+            <button class="secondary" @click="navigate('studio')">
+              Voltar ao estúdio
+            </button>
+          </section>
+          <section
+            v-for="round in session.state.history"
+            :key="round.id"
+            class="panel history-panel"
+          >
+            <div class="panel-head">
+              <div class="icon-tile"><Trophy :size="20" /></div>
+              <div>
+                <h2>{{ round.name }}</h2>
+                <p>
+                  {{ date(round.completedAt) }} ·
+                  {{ round.entries.length }} apresentação(ões)
+                </p>
+              </div>
+              <span v-if="round.legacy" class="status-pill"
+                >Legado · notas não verificadas</span
+              >
+            </div>
+            <div v-if="ranking(round.entries).length" class="winner">
+              <Trophy :size="25" />
+              <div>
+                <small>Maior nota manual</small
+                ><strong
+                  >{{ ranking(round.entries)[0]?.singer }} ·
+                  {{ ranking(round.entries)[0]?.score }} pts</strong
+                >
+              </div>
+            </div>
+            <div v-else class="hint">Nenhuma avaliação manual registrada.</div>
+            <div
+              v-for="entry in round.entries"
+              :key="entry.id"
+              class="history-row"
+            >
+              <div>
+                <strong>{{ entry.singer }}</strong
+                ><small>{{
+                  entry.song?.title ||
+                  entry.legacyTitle ||
+                  "Música não identificada"
+                }}</small>
+              </div>
+              <span>{{ statusLabel(entry) }}</span
+              ><strong>{{
+                entry.score === null ? "Sem nota" : entry.score + " pts"
+              }}</strong>
+            </div>
+          </section>
+        </template>
+        <template v-else>
+          <div class="settings-grid">
+            <section class="panel settings-card">
+              <div class="panel-head">
+                <div class="icon-tile"><Mic :size="20" /></div>
+                <div>
+                  <h2>Áudio do evento</h2>
+                  <p>Microfone convencional</p>
+                </div>
+              </div>
+              <p>
+                Use um microfone com fio ou sem fio dedicado, conectado
+                diretamente à caixa ou mesa de som. Se houver entrada no
+                computador, o estúdio pode medir o sinal sem amplificá-lo.
+              </p>
+              <div class="hint">
+                A voz não é gravada, armazenada ou transmitida pela aplicação.
+              </div>
+              <button class="secondary" @click="navigate('studio')">
+                <AudioLines :size="17" /> Abrir monitor de áudio
+              </button>
+            </section>
+            <section class="panel settings-card">
+              <div class="panel-head">
+                <div class="icon-tile"><CircleHelp :size="20" /></div>
+                <div>
+                  <h2>Repertório e pontuação</h2>
+                  <p>Configuração da fundação</p>
+                </div>
+              </div>
+              <p>
+                O catálogo fica disponível quando a playlist e a chave da API
+                forem configuradas nas funções do Netlify. Use somente conteúdo
+                autorizado.
+              </p>
+              <div class="hint">
+                O sistema não calcula afinação nem gera notas aleatórias. A nota
+                manual é opcional. Votação entre celulares será uma fase futura.
+              </div>
+              <button class="secondary" @click="navigate('catalog')">
+                <LibraryBig :size="17" /> Abrir repertório
+              </button>
+            </section>
+          </div>
+        </template>
+      </div>
+      <footer>Karaoke Star · Studio 2.0 <span>Fundação local</span></footer>
+    </main>
+    <dialog
+      ref="dialog"
+      class="dialog"
+      aria-labelledby="dialog-title"
+      @cancel.prevent="closeModal"
+    >
+      <div class="dialog-head">
+        <div>
+          <h2 id="dialog-title">
+            {{
+              modal === "entry"
+                ? editing
+                  ? "Editar apresentação"
+                  : "Nova apresentação"
+                : modal === "finish"
+                  ? "Encerrar apresentação"
+                  : "Encerrar rodada"
+            }}
+          </h2>
+          <p>
+            {{
+              modal === "entry"
+                ? "Defina o cantor e a música."
+                : modal === "finish"
+                  ? "Registre o resultado da apresentação."
+                  : "Salve o histórico e inicie uma nova rodada."
+            }}
+          </p>
+        </div>
+        <button
+          class="icon-btn"
+          aria-label="Fechar diálogo"
+          @click="closeModal"
+        >
+          <X :size="22" />
+        </button>
+      </div>
+      <form v-if="modal === 'entry'" @submit.prevent="submitEntry">
+        <label class="field"
+          >Nome do cantor<input
+            v-model="singer"
+            maxlength="80"
+            required
+            placeholder="Ex.: Carlos"
+            autofocus
+        /></label>
+        <label class="field"
+          >Música<select v-model="choice" aria-label="Música">
+            <option value="">Definir depois</option>
+            <option v-for="s in songs" :key="s.id" :value="s.id">
+              {{ s.title }}
+            </option>
+            <option value="manual">Adicionar vídeo autorizado</option>
+          </select></label
+        >
+        <template v-if="choice === 'manual'"
+          ><label class="field"
+            >Título da música<input
+              v-model="manualTitle"
+              maxlength="180"
+              required
+              placeholder="Nome da música" /></label
+          ><label class="field"
+            >URL ou ID do YouTube<input
+              v-model="manualId"
+              required
+              placeholder="https://www.youtube.com/watch?v=..." /></label
+          ><label class="check-field"
+            ><input type="checkbox" v-model="authorized" required /> Confirmo
+            que tenho autorização para usar este conteúdo.</label
+          ></template
+        >
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
+        <div class="dialog-actions">
+          <button type="button" class="secondary" @click="closeModal">
+            Cancelar</button
+          ><button class="primary" type="submit">
+            <Check :size="17" /> Salvar apresentação
+          </button>
+        </div>
+      </form>
+      <form v-else-if="modal === 'finish'" @submit.prevent="finish()">
+        <div class="hint">
+          {{ session.active?.singer }} · {{ session.active?.song?.title }}
+        </div>
+        <label class="field"
+          >Nota manual (opcional, 0–100)<input
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            v-model="scoreInput"
+            placeholder="Sem nota"
+        /></label>
+        <p class="hint">
+          Sem uma nota registrada pelo anfitrião, a apresentação será encerrada
+          sem pontuação.
+        </p>
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
+        <div class="dialog-actions">
+          <button type="button" class="secondary" @click="finish(true)">
+            Pular apresentação</button
+          ><button type="submit" class="primary">
+            <Check :size="17" /> Concluir
+          </button>
+        </div>
+      </form>
+      <form v-else-if="modal === 'archive'" @submit.prevent="archive">
+        <p class="hint">
+          As apresentações concluídas e puladas serão guardadas no histórico
+          deste navegador.
+        </p>
+        <p v-if="formError" class="error" role="alert">{{ formError }}</p>
+        <div class="dialog-actions">
+          <button type="button" class="secondary" @click="closeModal">
+            Cancelar</button
+          ><button class="primary" type="submit">Arquivar rodada</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+</template>

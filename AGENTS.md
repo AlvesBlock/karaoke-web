@@ -1,0 +1,10 @@
+# Karaoke Star — instruções de contribuição
+
+- Trabalhar incrementalmente, preservar funcionalidades já verificadas e não fazer merge/deploy sem autorização.
+- Ler README.md e docs/fundacao-2.0.md antes de alterar regras de rodada, reprodução ou entrada de áudio.
+- Manter lógica de sessão no domínio e sincronização do estado na store; manter componentes de UI independentes da API de catálogo.
+- Não gerar notas aleatórias nem fingir medição de afinação. Votos reais exigem persistência e validação por sala.
+- Não adicionar chaves ao Git, ao bundle ou aos logs. O catálogo utiliza metadados e as variáveis de ambiente da função.
+- Não baixar, extrair ou modificar áudio de vídeos. Testes utilizam mocks e mídia própria/autorizada.
+- Microfone convencional é o padrão; não ativar entrada, câmera ou retorno de áudio automaticamente.
+- Executar npm run validate e npm run test:e2e após mudanças. Documentar bloqueios, decisões e passos de homologação.
