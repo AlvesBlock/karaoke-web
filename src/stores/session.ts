@@ -13,6 +13,7 @@ import {
   restoreSession,
   STORAGE_KEY,
   type Song,
+  type Evaluation,
 } from "../domain/session";
 export const useSession = defineStore("session", () => {
   const persistenceError = ref(false);
@@ -85,11 +86,8 @@ export const useSession = defineStore("session", () => {
     edit,
     remove,
     begin: (id: string) => beginEntry(state, id),
-    finish: (
-      score: number | null,
-      skip = false,
-      evaluation?: { source: "audience"; votes: number },
-    ) => finishEntry(state, score, skip, evaluation),
+    finish: (score: number | null, skip = false, evaluation?: Evaluation) =>
+      finishEntry(state, score, skip, evaluation),
     cancel: () => cancelEntry(state),
     move: (id: string, delta: -1 | 1) => moveEntry(state, id, delta),
     archive: () => closeRound(state, crypto.randomUUID(), new Date()),

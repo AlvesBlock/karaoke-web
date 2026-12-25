@@ -39,7 +39,9 @@ import {
   Download,
 } from "lucide-vue-next";
 import StagePlayer from "./components/StagePlayer.vue";
-import MicMonitor from "./components/MicMonitor.vue";
+import VocalPanel from "./components/VocalPanel.vue";
+import { useVocal } from "./services/vocal";
+import { hybridScore, type TechnicalResult } from "./domain/vocal";
 import RoomHost from "./components/RoomHost.vue";
 import RemotePlayer from "./components/RemotePlayer.vue";
 import InstallPanel from "./components/InstallPanel.vue";
@@ -50,6 +52,8 @@ import {
   saveIdentity,
   useStageHost,
   type StageSnapshot,
+  idlePlayer,
+  type PlayerState,
 } from "./services/stage";
 import { useRoom } from "./stores/room";
 import { queueProjection } from "./services/rooms";
@@ -60,6 +64,8 @@ import {
   ranking,
   videoIdFromInput,
   type Entry,
+  type Evaluation,
+  type ScoreSource,
   type Song,
 } from "./domain/session";
 import { loadCatalog, type CatalogStatus } from "./services/catalog";
@@ -140,6 +146,55 @@ const filteredSongs = computed(() =>
 );
 const notice = ref("");
 const modal = ref<"entry" | "finish" | "archive" | null>(null);
+const localPlayer = ref<PlayerState>(idlePlayer());
+const vocalActive = computed(() =>
+  session.active?.song
+    ? { id: session.active.id, videoId: session.active.song.id }
+    : null,
+);
+const vocalClock = computed(() =>
+  stageEnabled.value
+    ? stageConnected.value
+      ? remoteState.value
+      : idlePlayer()
+    : page.value === "studio"
+      ? localPlayer.value
+      : idlePlayer(),
+);
+watch(
+  [() => session.active?.id, page],
+  () => {
+    localPlayer.value = idlePlayer();
+  },
+  { flush: "sync" },
+);
+const vocal = useVocal(
+  vocalActive,
+  vocalClock,
+  computed(() => modal.value === "finish"),
+);
+watch(page, (value) => {
+  if (value !== "studio") vocal.stop();
+});
+const technicalMode = ref<"none" | "technical" | "hybrid">("none");
+const technicalSnapshot = ref<TechnicalResult | null>(null);
+const vocalSongs = computed(() =>
+  Array.from(
+    new Map(
+      [
+        ...songs.value,
+        ...session.state.entries.flatMap((e) => (e.song ? [e.song] : [])),
+      ].map((s) => [s.id, s]),
+    ).values(),
+  ),
+);
+const sourceLabel = (source?: ScoreSource) =>
+  ({
+    manual: "manual",
+    audience: "público",
+    technical: "técnica",
+    hybrid: "híbrida",
+  })[source ?? "manual"];
 const editing = ref<string | null>(null),
   singer = ref(""),
   choice = ref(""),
@@ -275,7 +330,10 @@ function begin(entry: Entry) {
 }
 function finishDialog() {
   if (!session.active) return;
+  if (modal.value === "finish") return;
   scoreInput.value = "";
+  technicalMode.value = "none";
+  technicalSnapshot.value = vocal.report.value?.result ?? null;
   useAudience.value =
     control.activeBallot?.status === "closed" &&
     control.activeBallot.score !== null;
@@ -291,7 +349,7 @@ async function closeVoteForFinish() {
 }
 function finish(skip = false) {
   let score: number | null = null;
-  let evaluation: { source: "audience"; votes: number } | undefined;
+  let evaluation: Evaluation | undefined;
   if (
     !skip &&
     control.activeBallot?.status === "open" &&
@@ -301,7 +359,31 @@ function finish(skip = false) {
       "Encerre a votação ou confirme o descarte da votação aberta.";
     return;
   }
-  if (!skip && useAudience.value) {
+  if (!skip && technicalMode.value !== "none") {
+    const technical = technicalSnapshot.value;
+    if (!technical) {
+      formError.value = "Medição técnica insuficiente.";
+      return;
+    }
+    if (technicalMode.value === "hybrid") {
+      const b = control.activeBallot;
+      if (!b || b.status !== "closed" || b.score === null || !b.count) {
+        formError.value =
+          "Encerre a votação com votos para usar a nota híbrida.";
+        return;
+      }
+      score = hybridScore(technical.score, b.score);
+      evaluation = {
+        source: "hybrid",
+        technical,
+        votes: b.count,
+        audienceScore: b.score,
+      };
+    } else {
+      score = technical.score;
+      evaluation = { source: "technical", technical };
+    }
+  } else if (!skip && useAudience.value) {
     const b = control.activeBallot;
     if (!b || b.status !== "closed" || b.score === null || !b.count) {
       formError.value = "Ainda não há uma nota do público encerrada.";
@@ -319,7 +401,9 @@ function finish(skip = false) {
   if (session.finish(score, skip, evaluation)) {
     notice.value = skip ? "Apresentação pulada." : "Apresentação encerrada.";
     closeModal();
-  }
+  } else
+    formError.value =
+      "Não foi possível registrar a avaliação. Confira os dados da apresentação.";
 }
 function archive() {
   const result = {
@@ -671,6 +755,7 @@ const date = (iso: string) =>
                   v-else
                   :key="session.active.id + session.active.song.id"
                   :video-id="session.active.song.id"
+                  @state="localPlayer = $event"
                   @ended="finishDialog"
                   @failed="notice = ''"
                 />
@@ -793,9 +878,7 @@ const date = (iso: string) =>
                       >{{ statusLabel(entry)
                       }}<template v-if="entry.score !== null">
                         · {{ entry.score }} pts ({{
-                          entry.scoreSource === "audience"
-                            ? "público"
-                            : "manual"
+                          sourceLabel(entry.scoreSource)
                         }})</template
                       ><template v-else-if="entry.status === 'finished'">
                         · Sem nota</template
@@ -854,7 +937,12 @@ const date = (iso: string) =>
                 </button>
               </div>
             </section>
-            <MicMonitor />
+            <VocalPanel
+              :vocal="vocal"
+              :current-video="session.active?.song?.id ?? null"
+              :playing="vocalClock.playing"
+              :songs="vocalSongs"
+            />
           </div>
         </template>
         <template v-else-if="page === 'room'"
@@ -998,6 +1086,17 @@ const date = (iso: string) =>
                   entry.legacyTitle ||
                   "Música não identificada"
                 }}</small>
+                <small v-if="entry.technical"
+                  >Técnica {{ entry.technical.score }} pts · afinação
+                  {{ entry.technical.pitch }}% · ritmo
+                  {{ entry.technical.rhythm }}% · notas
+                  {{ entry.technical.notes }}% · cobertura
+                  {{ entry.technical.coverage }}%</small
+                >
+                <small v-if="entry.scoreSource === 'hybrid'"
+                  >Público {{ entry.audienceScore }} pts ·
+                  {{ entry.voteCount }} voto(s)</small
+                >
               </div>
               <span>{{ statusLabel(entry) }}</span
               ><strong>{{
@@ -1005,7 +1104,7 @@ const date = (iso: string) =>
                   ? "Sem nota"
                   : entry.score +
                     " pts (" +
-                    (entry.scoreSource === "audience" ? "público" : "manual") +
+                    sourceLabel(entry.scoreSource) +
                     ")"
               }}</strong>
             </div>
@@ -1085,7 +1184,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.2
+        Karaoke Star · Studio 2.2.1
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
@@ -1204,8 +1303,12 @@ const date = (iso: string) =>
             Votação encerrada sem votos.
           </p>
           <label v-else class="check-field"
-            ><input type="checkbox" v-model="useAudience" /> Registrar nota do
-            público: {{ control.activeBallot.score }} pts ({{
+            ><input
+              type="checkbox"
+              v-model="useAudience"
+              :disabled="technicalMode !== 'none'"
+            />
+            Registrar nota do público: {{ control.activeBallot.score }} pts ({{
               control.activeBallot.count
             }}
             voto(s))</label
@@ -1218,7 +1321,49 @@ const date = (iso: string) =>
         >
           {{ control.error }}
         </p>
-        <label v-if="!useAudience" class="field"
+        <div v-if="technicalSnapshot" class="room-confirm">
+          <label class="field"
+            >Modo de pontuação técnica
+            <select v-model="technicalMode">
+              <option value="none">Manter avaliação manual ou público</option>
+              <option value="technical">
+                Técnica · {{ technicalSnapshot.score }} pts
+              </option>
+              <option
+                value="hybrid"
+                :disabled="
+                  control.activeBallot?.status !== 'closed' ||
+                  control.activeBallot.score === null ||
+                  !control.activeBallot.count
+                "
+              >
+                Híbrida · 50% técnica + 50% público
+              </option>
+            </select>
+          </label>
+          <p class="hint">
+            Afinação {{ technicalSnapshot.pitch }}% · ritmo
+            {{ technicalSnapshot.rhythm }}% · notas
+            {{ technicalSnapshot.notes }}% · cobertura
+            {{ technicalSnapshot.coverage }}%
+          </p>
+          <p
+            v-if="
+              technicalMode === 'hybrid' && control.activeBallot?.score != null
+            "
+          >
+            Nota híbrida:
+            {{
+              hybridScore(technicalSnapshot.score, control.activeBallot.score)
+            }}
+            pts
+          </p>
+        </div>
+        <p v-else class="hint">
+          Nota técnica indisponível: referência, calibração ou amostras
+          insuficientes.
+        </p>
+        <label v-if="!useAudience && technicalMode === 'none'" class="field"
           >Nota manual (opcional, 0–100)<input
             type="number"
             min="0"
@@ -1228,8 +1373,8 @@ const date = (iso: string) =>
             placeholder="Sem nota"
         /></label>
         <p class="hint">
-          A nota manual e a nota do público são identificadas separadamente. Sem
-          avaliação, o resultado permanece sem nota.
+          As notas manual, técnica, híbrida e do público são identificadas
+          separadamente. Sem avaliação, o resultado permanece sem nota.
         </p>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">

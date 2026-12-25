@@ -1,0 +1,19 @@
+# Karaoke Star 2.2.1 — motor vocal local (homologação)
+
+## Operação
+
+- Conecte microfone convencional à mesa/interface de áudio. Envie ao navegador somente a saída isolada do microfone, não a mixagem da música. A amplificação continua externa.
+- Em Estúdio, selecione **Testar microfone**, permita a captura, confira o dispositivo e calibre o silêncio com a música pausada. Para mudar a entrada, desligue o monitoramento e selecione outra. Não há captura automática, gravação, upload ou retorno de áudio.
+- Em **Referências melódicas**, vincule a referência autorizada ao ID exato da versão do vídeo. JSON aceita esquema `version: 1, videoId, notes: [{start,end,midi}]` (segundos e número MIDI inteiro). MIDI aceita seleção de uma única faixa melódica monofônica, com tempo convertido pela biblioteca @tonejs/midi. Notas sobrepostas são rejeitadas. Não se baixa ou extrai qualquer melodia de vídeos. Nenhuma referência é fornecida para o repertório existente.
+- Exemplo didático de formato (apenas exercício isolado de Lá 440 Hz, identificador fictício): `{"version":1,"videoId":"fakeVideo01","notes":[{"start":0,"end":4,"midi":69}]}`. Não é uma música nem vídeo real.
+- Ajuste o deslocamento da referência ao início da versão do vídeo; positivo = notas mais tarde. Ajuste a compensação de latência conforme equipamento; positivo = captura atrasada. Alterações reiniciam a medição; pause durante ajustes. O player no telão local transmite relógio via BroadcastChannel. Mantenha a janela de controle visível para evitar limitação dos temporizadores.
+- A análise é local: Pitchy (MPM), clareza mínima 0,85, faixa 65–1.500 Hz, janela de 4096 amostras, limiar de ruído calibrado. Fontes misturadas, alto ruído, reverberação ou dispositivo Bluetooth podem tornar a medição imprecisa; não há separação de fontes nem sincronização de áudio garantida.
+- O cálculo avalia intervalos de 100 ms da referência, usando primeira amostra por intervalo. Pausa, buffering, erros, relógio desatualizado e entrada desconectada/mutada não contabilizam amostras. Reiniciar o player, por si só, não apaga o que já foi medido; para uma nova tentativa, pause e use **Reiniciar medição**.
+- A nota só fica disponível com pelo menos três segundos de referência, 80% de cobertura dos intervalos esperados e um segundo de voz detectada nesses intervalos. Sem evidência suficiente, não existe nota técnica. A afinação é pontuada por erro em cents (até 25 cents sem desconto; erro de 150 cents ou mais pontua zero); precisão de notas é a proporção dos intervalos medidos dentro de ±50 cents. Ritmo mede presença temporal de voz esperada (F1, penalizando silêncio e voz nas pausas internas), não reconhecimento da batida instrumental. O silêncio observado é penalizado; os intervalos não observados ficam fora dos componentes, mas contam contra a cobertura. A oitava é avaliada literalmente.
+- Pesos padrão: afinação 50%, ritmo 30%, notas 20%; configuráveis com soma 100. Resultado híbrido = média simples da nota técnica e do público com votação encerrada. A nota manual e a avaliação do público permanecem disponíveis. A avaliação não representa qualidade artística, dicção ou interpretação.
+- LocalStorage guarda apenas referências importadas, ajustes e medidas agregadas da avaliação registrada. Não guarda áudio. Histórico guarda versão, ID do vídeo e da referência, componentes, cobertura, pesos, compensação e origem da nota. Referências podem ser removidas; não sincronizam com outros dispositivos.
+- Limites: 100 referências, 2 MB por arquivo, 10.000 notas, até 20 minutos. Homologação com microfone/interface real, versão licenciada de áudio/vídeo e referência correspondente é necessária para medir a qualidade no ambiente do usuário.
+
+## Validação
+
+`npm run validate` e `npm run test:e2e`. Testes usam apenas um tom isolado sintético, relógio e player simulados; não reproduzem músicas protegidas. As chaves e a configuração de produção não são alteradas.

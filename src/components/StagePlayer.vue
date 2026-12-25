@@ -29,6 +29,7 @@ const playing = ref(false);
 const error = ref("");
 const elapsed = ref(0);
 const duration = ref(0);
+const sampledAt = ref(0);
 const volume = ref(85);
 let player: YTPlayer | null = null;
 let disposed = false;
@@ -68,6 +69,7 @@ onMounted(async () => {
         onStateChange: (event) => {
           if (disposed) return;
           playing.value = event.data === 1;
+          sampleTime();
           if (event.data === 0) emit("ended");
         },
         onError: (event) => {
@@ -81,20 +83,22 @@ onMounted(async () => {
         },
       },
     });
-    timer = window.setInterval(() => {
-      if (!ready.value || disposed || !player) return;
-      try {
-        elapsed.value = player.getCurrentTime() || 0;
-        duration.value = player.getDuration() || 0;
-      } catch {
-        /* player transitioning */
-      }
-    }, 500);
+    timer = window.setInterval(sampleTime, 100);
   } catch (err) {
     if (!disposed)
       fail(err instanceof Error ? err.message : "Player indisponível.");
   }
 });
+function sampleTime() {
+  if (!ready.value || disposed || !player) return;
+  try {
+    elapsed.value = player.getCurrentTime() || 0;
+    duration.value = player.getDuration() || 0;
+    sampledAt.value = Date.now();
+  } catch {
+    sampledAt.value = 0;
+  }
+}
 function play() {
   error.value = "";
   player?.playVideo();
@@ -106,6 +110,7 @@ function stop() {
   player?.stopVideo();
   playing.value = false;
   elapsed.value = 0;
+  sampledAt.value = 0;
 }
 function restart() {
   error.value = "";
@@ -124,12 +129,13 @@ function format(n: number) {
   return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 }
 watch(
-  [ready, playing, elapsed, duration, error],
+  [ready, playing, elapsed, duration, error, sampledAt],
   () =>
     emit("state", {
       ready: ready.value,
       playing: playing.value,
       elapsed: elapsed.value,
+      sampledAt: sampledAt.value,
       duration: duration.value,
       error: error.value,
     }),
