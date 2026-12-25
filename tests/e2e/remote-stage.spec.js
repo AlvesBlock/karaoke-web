@@ -4,7 +4,7 @@ import { createRoomHandler } from "../../server/room-service.mjs";
 import { MemoryStore } from "../fixtures/memory-store.js";
 test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela inteira, bloqueio de autoplay, fim natural, pódio e desconexão", async ({
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(120000);
   const phone = await browser.newContext(),
     tv = await browser.newContext({ viewport: { width: 1280, height: 720 } }),
@@ -15,6 +15,12 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     Element.prototype.requestFullscreen = () => {
       window.__fullscreenRequested = true;
       return Promise.reject(new Error("Fullscreen unavailable"));
+    };
+    window.__effectStarts = 0;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.__effectStarts++;
+      return start.apply(this, args);
     };
   });
   const handler = createRemoteStageHandler({ store: new MemoryStore() });
@@ -53,7 +59,7 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     await ctx.route("**/.netlify/functions/catalog", (route) =>
       route.fulfill({
         json: {
-          songs: [{ id: "fakeVideo01", title: "Faixa fictícia" }],
+          songs: [{ id: "fakeVideo01", title: "Faixa fictícia" }, { id: "fakeVideo02", title: "Próxima música de teste com título comprido para a lateral" }],
           truncated: false,
         },
       }),
@@ -119,6 +125,10 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(
     screen.getByRole("heading", { name: "Cantor remoto" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Adicionar cantor", exact: true }).first().click();
+  await page.getByLabel("Nome do cantor").fill("Próxima cantora");
+  await page.getByRole("combobox", { name: "Música", exact: true }).selectOption("fakeVideo02");
+  await page.getByRole("button", { name: "Salvar apresentação" }).click();
   await page.getByRole("button", { name: "Preparar próximo" }).click();
   await expect(page.getByText("Vídeo na TV")).toBeVisible();
   await expect(screen.locator("[data-test-player]")).toBeVisible();
@@ -182,7 +192,13 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     const box = await screen.locator("[data-test-player]").boundingBox();
     expect(Math.abs(box.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(box.y)).toBeLessThanOrEqual(1);
-    expect(box.width).toBeCloseTo(viewport.width, 0);
+    const rail = await screen.locator(".tv-stage-rail").boundingBox();
+    expect(box.width + rail.width).toBeCloseTo(viewport.width, 0);
+    expect(box.x + box.width).toBeLessThanOrEqual(rail.x + 1);
+    await expect(screen.locator(".tv-now")).toContainText("Cantor remoto");
+    await expect(screen.locator(".tv-now")).toContainText("Faixa fictícia");
+    await expect(screen.locator(".tv-next-up")).toContainText("Próxima cantora");
+    await expect(screen.locator(".tv-next-up")).toContainText("Próxima música de teste");
     expect(box.height).toBeCloseTo(viewport.height, 0);
     expect(
       await screen.evaluate(() => document.documentElement.scrollHeight),
@@ -203,9 +219,29 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(screen.getByAltText("QR Code para votar e reagir")).toBeVisible({
     timeout: 15000,
   });
-  const videoBox = await screen.locator("[data-test-player]").boundingBox();
-  const voteBox = await screen.locator(".tv-vote-rail").boundingBox();
-  expect(videoBox.x + videoBox.width).toBeLessThanOrEqual(voteBox.x + 1);
+  for (const viewport of [
+    { width: 960, height: 540 },
+    { width: 1280, height: 720 },
+    { width: 1920, height: 1080 },
+    { width: 3840, height: 2160 },
+  ]) {
+    await screen.setViewportSize(viewport);
+    const videoBox = await screen.locator("[data-test-player]").boundingBox();
+    const voteBox = await screen.locator(".tv-stage-rail").boundingBox();
+    const qrBox = await screen.getByAltText("QR Code para votar e reagir").boundingBox();
+    const now = await screen.locator(".tv-now").boundingBox();
+    const next = await screen.locator(".tv-next-up").boundingBox();
+    const reactions = await screen.locator(".tv-reactions").boundingBox();
+    const sound = await screen.locator(".tv-sound-button").boundingBox();
+    expect(videoBox.x + videoBox.width).toBeLessThanOrEqual(voteBox.x + 1);
+    expect(qrBox.y).toBeGreaterThanOrEqual(now.y + now.height - 1);
+    expect(qrBox.height).toBeGreaterThanOrEqual(viewport.height * 0.19);
+    expect(qrBox.width).toBeCloseTo(qrBox.height, 0);
+    expect(reactions.y + reactions.height).toBeLessThanOrEqual(next.y + 1);
+    expect(sound.y + sound.height).toBeLessThanOrEqual(viewport.height);
+    expect(await screen.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(viewport.height);
+  }
+  await screen.setViewportSize({ width: 1280, height: 720 });
   const audience = await guest.newPage();
   await audience.goto(
     await screen
@@ -220,6 +256,7 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
   await expect(screen.locator(".tv-reaction")).toContainText("❤️", {
     timeout: 10000,
   });
+  await screen.screenshot({ path: testInfo.outputPath("tv-painel.png") });
   await page
     .getByRole("button", { name: "Pausar", exact: true })
     .click({ timeout: 10000 });
@@ -241,7 +278,9 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     timeout: 10000,
   });
   await expect(screen.locator("[data-test-player]")).not.toBeVisible();
-  await expect(screen.locator(".screen-header")).toBeVisible();
+  await expect(screen.locator(".screen-header")).not.toBeVisible();
+  await expect(screen.getByAltText("QR Code para votar e reagir")).toBeVisible();
+  await expect(screen.locator(".tv-stage-rail")).toContainText("ÚLTIMOS VOTOS");
   // End event opens evaluation on the mobile host; the TV remains on the event panel.
   await expect(page.getByLabel("Nota manual (opcional, 0–100)")).toBeVisible({
     timeout: 10000,
@@ -257,12 +296,31 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     ),
   ).toBe(true);
   // No votes or valid melody reference: score comes exclusively from actual reactions.
+  await expect(screen.getByRole("button", { name: "Efeitos sonoros ligados", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Concluir", exact: true }).click();
+  await expect(screen.locator(".tv-result")).toHaveAttribute("data-phase", "counting", { timeout: 10000 });
+  await expect(screen.getByText("Revelando a sua nota…")).toBeVisible();
+  await expect(screen.locator(".tv-result")).toHaveAttribute("data-phase", "revealed", { timeout: 10000 });
   await expect(screen.locator(".result-score")).toContainText("95", {
     timeout: 12000,
   });
   await expect(screen.getByText("Interação · 95 pts")).toBeVisible();
   await expect(screen.locator(".result-champion")).toBeVisible();
+  await expect(screen.getByText("Espetacular!")).toBeVisible();
+  await expect(screen.getByText("Você brilhou no palco!", { exact: false })).toBeVisible();
+  await expect(screen.locator(".result-confetti i")).toHaveCount(48);
+  await expect.poll(() => screen.evaluate(() => window.__effectStarts)).toBe(2);
+  for (const viewport of [{width: 960,height: 540},{width:1280,height:720},{width:1920,height:1080}]) {
+    await screen.setViewportSize(viewport);
+    const hero = await screen.locator(".result-hero").boundingBox();
+    const summary = await screen.locator(".result-summary").boundingBox();
+    expect(hero.y).toBeGreaterThanOrEqual(0);
+    expect(hero.y + hero.height).toBeLessThanOrEqual(viewport.height);
+    expect(summary.y + summary.height).toBeLessThanOrEqual(viewport.height);
+    expect(hero.x + hero.width).toBeLessThanOrEqual(summary.x + 1);
+  }
+  await screen.setViewportSize({width:1280,height:720});
+  await screen.screenshot({ path: testInfo.outputPath("tv-resultado.png") });
   const entry = await page.evaluate(
     () => JSON.parse(localStorage.getItem("karaoke-star:v2")).entries[0],
   );
@@ -277,6 +335,22 @@ test("Smart TV e celular em contextos separados: QR sem rolagem, vídeo em tela 
     screen.getByRole("heading", { name: "Resultado da rodada" }),
   ).toBeVisible({ timeout: 10000 });
   await expect(screen.getByText("95 pts")).toBeVisible();
+  expect(await screen.evaluate(() => window.__effectStarts)).toBe(2);
+  // Second performance with neither votes, valid analysis nor reactions:
+  // gratitude without a fabricated score and no effect if disabled on the TV.
+  await screen.getByRole("button", { name: "Efeitos sonoros ligados", exact: true }).click();
+  await expect(screen.getByRole("button", { name: "Ativar efeitos sonoros", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preparar próximo", exact: true }).click();
+  await expect(screen.locator(".tv-now")).toContainText("Próxima cantora");
+  await expect(screen.getByAltText("QR Code para votar e reagir")).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Encerrar apresentação", exact: true }).click();
+  await page.getByRole("button", { name: "Concluir", exact: true }).click();
+  await expect(screen.getByText("Valeu pela apresentação!")).toBeVisible({ timeout: 15000 });
+  await expect(screen.getByText("Sem nota registrada")).toBeVisible();
+  await expect(screen.locator(".result-score")).toHaveCount(0);
+  expect(await screen.evaluate(() => window.__effectStarts)).toBe(2);
+  const secondEntry = await page.evaluate(() => JSON.parse(localStorage.getItem("karaoke-star:v2")).entries[1]);
+  expect(secondEntry.score).toBeNull();
   await page.getByRole("button", { name: "Desconectar TV" }).click();
   await expect(
     screen.getByRole("heading", { name: "Conectar Smart TV" }),

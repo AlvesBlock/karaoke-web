@@ -1650,7 +1650,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.5
+        Karaoke Star · Studio 2.5.1
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"

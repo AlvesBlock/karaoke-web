@@ -8,14 +8,14 @@ import {
   Star,
   Monitor,
   Users,
+  Volume2,
+  VolumeX,
 } from "lucide-vue-next";
 import QRCode from "qrcode";
-import {
-  REACTIONS,
-  celebrationStyle,
-  type ReactionEvent,
-} from "./domain/experience";
-import { SOURCE_LABEL } from "./domain/arena";
+import type { ReactionEvent } from "./domain/experience";
+import TvStageRail from "./components/TvStageRail.vue";
+import TvCelebration from "./components/TvCelebration.vue";
+import { useCelebrationAudio } from "./services/celebration-audio";
 import { useRemoteTv } from "./services/remote-stage";
 import StagePlayer from "./components/StagePlayer.vue";
 import {
@@ -39,6 +39,8 @@ const snapshot = ref<StageSnapshot | null>(null),
   fullError = ref(""),
   tvEnded = ref(false);
 const tv = remoteTv ? useRemoteTv(snapshot, command, connected) : null;
+const effects = useCelebrationAudio();
+const soundEnabled = effects.enabled, soundReady = effects.ready;
 const tvQr = tv?.qr,
   tvPairLink = tv?.pairLink,
   tvPaired = tv?.paired,
@@ -53,13 +55,7 @@ const performance = computed(() =>
 );
 // Keep the player mounted when the song finishes so a remote restart is still possible.
 const tvPresentation = computed(
-  () => remoteTv && !!performance.value?.videoId && !tvEnded.value,
-);
-const voteRail = computed(
-  () =>
-    tvPresentation.value &&
-    snapshot.value?.ballot?.status === "open" &&
-    !!qr.value,
+  () => remoteTv && !!performance.value?.videoId,
 );
 const receipts = ref<ReactionEvent[]>([]);
 const seen = new Set<string>();
@@ -80,8 +76,6 @@ watch(
       }
   },
 );
-const reactionEmoji = (kind: string) =>
-  REACTIONS.find((r) => r.kind === kind)?.emoji ?? "";
 const dismissedResult = ref("");
 const result = computed(() =>
   remoteTv &&
@@ -157,6 +151,7 @@ async function fullscreen() {
   }
 }
 function startTv() {
+  effects.unlock();
   // Native fullscreen requires a local gesture. CSS theater mode works even
   // when a Smart TV browser does not implement/allow the Fullscreen API.
   if (
@@ -200,6 +195,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   goodbye();
+  effects.dispose();
   if (resultTimer !== undefined) clearTimeout(resultTimer);
   channel?.close();
   if (timer !== undefined) clearInterval(timer);
@@ -235,6 +231,10 @@ onBeforeUnmount(() => {
         @click="startTv"
       >
         Novo pareamento
+      </button>
+      <button v-if="remoteTv && effects.supported" class="secondary" :aria-pressed="soundEnabled && soundReady" @click="effects.toggle">
+        <Volume2 v-if="soundEnabled && soundReady" :size="18" /><VolumeX v-else :size="18" />
+        {{ soundEnabled && soundReady ? "Efeitos sonoros ligados" : "Ativar efeitos sonoros" }}
       </button>
       <button class="secondary" @click="fullscreen">
         <Maximize :size="19" /> Tela cheia
@@ -301,9 +301,8 @@ onBeforeUnmount(() => {
     <template v-else-if="snapshot">
       <section
         v-if="performance?.videoId"
-        v-show="!remoteTv || !tvEnded"
         class="screen-performance"
-        :class="{ 'screen-performance--vote': voteRail }"
+        :class="{ 'screen-performance--vote': remoteTv }"
       >
         <div v-if="!remoteTv" class="screen-performer">
           <span>NO PALCO</span>
@@ -314,6 +313,7 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <StagePlayer
+          v-show="!remoteTv || !tvEnded"
           :key="performance.id + performance.videoId"
           :video-id="performance.videoId"
           :command="command"
@@ -322,21 +322,14 @@ onBeforeUnmount(() => {
           @state="playerState"
           @ended="ended"
         />
-        <aside v-if="voteRail" class="tv-vote-rail">
-          <Star :size="24" />
-          <h2>Vote no cantor</h2>
-          <p>Escaneie para votar e reagir.</p>
-          <a :href="invite" aria-label="Abrir votação pelo celular"
-            ><img :src="qr" alt="QR Code para votar e reagir"
-          /></a>
-          <strong>{{ snapshot.ballot?.count ?? 0 }} voto(s)</strong>
-          <span>{{ snapshot.ballot?.reactions ?? 0 }} reações</span>
-          <div class="tv-reactions" aria-label="Reações recentes">
-            <span v-for="r in receipts" :key="r.id" class="tv-reaction">{{
-              reactionEmoji(r.kind)
-            }}</span>
-          </div>
-        </aside>
+        <div v-if="remoteTv && tvEnded" class="tv-completed">
+          <div class="screen-glow"><Mic :size="64" :stroke-width="1.2" /></div>
+          <span class="screen-kicker">APRESENTAÇÃO CONCLUÍDA</span>
+          <h1>Valeu, {{ performance.singer }}!</h1>
+          <p>Aguardando avaliação pelo anfitrião.</p>
+          <p v-if="snapshot.ballot?.status === 'open'" class="tv-final-votes">Ainda dá tempo de votar e reagir pelo QR Code.</p>
+        </div>
+        <TvStageRail v-if="remoteTv" :active="performance" :next="snapshot.next[0]" :ballot="snapshot.ballot" :invite="invite ?? ''" :qr="qr" :receipts="receipts" :ended="tvEnded" :sound-enabled="soundEnabled" :sound-ready="soundReady" :sound-supported="effects.supported" @toggle-sound="effects.toggle" />
         <div
           v-if="!remoteTv && snapshot.ballot?.status === 'open'"
           class="screen-vote"
@@ -345,72 +338,7 @@ onBeforeUnmount(() => {
           {{ snapshot.ballot.count }} voto(s)
         </div>
       </section>
-      <section
-        v-if="remoteTv && performance?.videoId && tvEnded"
-        class="screen-welcome tv-completed"
-      >
-        <div class="screen-glow"><Mic :size="64" :stroke-width="1.2" /></div>
-        <span class="screen-kicker">APRESENTAÇÃO CONCLUÍDA</span>
-        <h1>{{ performance.singer }}</h1>
-        <p>{{ performance.title }}</p>
-        <p class="screen-muted">Aguardando avaliação pelo anfitrião.</p>
-        <div v-if="snapshot.ballot?.status === 'open'" class="screen-vote">
-          <Star :size="24" /> Votação aberta ·
-          {{ snapshot.ballot.count }} voto(s)
-        </div>
-      </section>
-      <section
-        v-else-if="result"
-        class="tv-result"
-        :class="'result-' + celebrationStyle(result.score)"
-        :key="result.id"
-      >
-        <div class="result-confetti" aria-hidden="true">
-          <i
-            v-for="n in 36"
-            :key="n"
-            :style="{
-              left: ((n * 37) % 100) + '%',
-              animationDelay: (n % 12) * 0.12 + 's',
-              background: ['#ffd76d', '#b9a4ff', '#65dcb0', '#fb88b9'][n % 4],
-            }"
-          ></i>
-        </div>
-        <div class="result-content">
-          <span class="screen-kicker">RESULTADO DA APRESENTAÇÃO</span>
-          <h1>{{ result.singer }}</h1>
-          <Trophy
-            v-if="result.score !== null"
-            class="result-trophy"
-            :size="64"
-          />
-          <div v-if="result.score !== null" class="result-score">
-            {{ result.score.toLocaleString("pt-BR") }} <small>pts</small>
-          </div>
-          <h2 v-else>Obrigado por cantar!</h2>
-          <p v-if="result.source">
-            {{ SOURCE_LABEL[result.source] }} ·
-            {{
-              result.position !== null
-                ? result.position + "º lugar"
-                : "fora da classificação"
-            }}
-          </p>
-          <p v-else>Sem nota registrada</p>
-          <div v-if="result.components.length" class="result-parts">
-            <span v-for="c in result.components" :key="c.label"
-              >{{ c.label }} · {{ c.score }} pts</span
-            >
-          </div>
-          <div v-if="result.ranking.length" class="result-ranking">
-            <h3>Classificação atual</h3>
-            <div v-for="(r, i) in result.ranking" :key="i">
-              <strong>{{ r.position }}º {{ r.singer }}</strong
-              ><span>{{ r.score }} pts</span>
-            </div>
-          </div>
-        </div>
-      </section>
+      <TvCelebration v-else-if="result" :key="result.id" :result="result" :audio="effects" />
       <section
         v-else-if="!performance?.videoId && snapshot.podium"
         class="screen-podium"
