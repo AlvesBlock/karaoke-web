@@ -119,6 +119,20 @@ test("repertório legado funciona quando a função não está configurada", asy
         },
       }),
   );
+  await page.route("https://www.googleapis.com/youtube/v3/videos?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: "fakeVideo01",
+            snippet: { title: "Faixa simulada do repertório anterior" },
+            status: { privacyStatus: "public", embeddable: true },
+          },
+        ],
+      },
+    }),
+  );
+  await page.evaluate(() => localStorage.removeItem("karaoke-star:library:v1"));
   await page.reload();
   await page.getByRole("button", { name: "Repertório", exact: true }).click();
   await expect(
@@ -236,13 +250,11 @@ test("MIDI monofônico autorizado é importado e painel permanece responsivo", a
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByText("Referências melódicas (0)", { exact: true }).click();
   await page.getByLabel("Vídeo de referência (ID ou URL)").fill("fakeVideo01");
-  await page
-    .getByLabel("Arquivo melódico (JSON ou MIDI)")
-    .setInputFiles({
-      name: "exercicio.mid",
-      mimeType: "audio/midi",
-      buffer: Buffer.from(midi.toArray()),
-    });
+  await page.getByLabel("Arquivo melódico (JSON ou MIDI)").setInputFiles({
+    name: "exercicio.mid",
+    mimeType: "audio/midi",
+    buffer: Buffer.from(midi.toArray()),
+  });
   await expect(page.getByLabel("Faixa melódica vocal")).toBeVisible();
   await page
     .getByLabel("Tenho autorização para utilizar a referência.")

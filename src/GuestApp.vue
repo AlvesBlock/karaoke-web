@@ -22,6 +22,8 @@ import {
   ROOM_ID,
   type RoomView,
 } from "./services/rooms";
+import { videoIdFromInput, cleanTitle } from "./domain/session";
+import { fold } from "./domain/library";
 import { REACTIONS, type ReactionKind } from "./domain/experience";
 const roomId =
   new URL(location.href).searchParams.get("sala")?.toLowerCase() ?? "";
@@ -38,16 +40,21 @@ const room = ref<RoomView | null>(null),
   connected = ref(false),
   query = ref(""),
   selectedRating = ref(0);
-const pendingRequest = ref<{ id: string; songId: string } | null>(null);
+const pendingRequest = ref<{
+  id: string;
+  songId: string;
+  title?: string;
+} | null>(null);
+const linkInput = ref(""),
+  linkTitle = ref(""),
+  linkAuthorized = ref(false);
 const tab = ref<"lobby" | "songs" | "requests">("lobby");
 let timer: number | undefined,
   disposed = false;
 const filtered = computed(
   () =>
     room.value?.catalog.filter((s) =>
-      s.title
-        .toLocaleLowerCase("pt-BR")
-        .includes(query.value.trim().toLocaleLowerCase("pt-BR")),
+      fold(s.title).includes(fold(query.value)),
     ) ?? [],
 );
 const current = computed(() =>
@@ -62,6 +69,11 @@ function apply(view: RoomView) {
   if (room.value && view.revision < room.value.revision) return;
   if (view.ballot?.id !== room.value?.ballot?.id) selectedRating.value = 0;
   room.value = view;
+  if (
+    pendingRequest.value &&
+    view.requests.some((r) => r.id === pendingRequest.value?.id)
+  )
+    pendingRequest.value = null;
   connected.value = true;
 }
 function schedule() {
@@ -124,21 +136,42 @@ async function join() {
     tab.value = "lobby";
   }
 }
-async function musicRequest(id: string) {
-  if (pendingRequest.value && pendingRequest.value.songId !== id) {
+async function musicRequest(id: string, title?: string) {
+  if (
+    pendingRequest.value &&
+    (pendingRequest.value.songId !== id || pendingRequest.value.title !== title)
+  ) {
     error.value =
       "Conclua a tentativa anterior ou consulte seus pedidos antes de solicitar outra música.";
     return;
   }
   if (!pendingRequest.value)
-    pendingRequest.value = { id: crypto.randomUUID(), songId: id };
+    pendingRequest.value = { id: crypto.randomUUID(), songId: id, title };
   if (
-    await action("request", { songId: id, requestId: pendingRequest.value.id })
+    await action(title ? "requestLink" : "request", {
+      songId: id,
+      requestId: pendingRequest.value.id,
+      ...(title ? { title, authorized: true } : {}),
+    })
   ) {
     notice.value = "Pedido enviado ao anfitrião.";
     pendingRequest.value = null;
     tab.value = "requests";
+    if (title) {
+      linkInput.value = "";
+      linkTitle.value = "";
+      linkAuthorized.value = false;
+    }
   } else if (connected.value) pendingRequest.value = null;
+}
+async function suggestMusic() {
+  const id = videoIdFromInput(linkInput.value),
+    title = cleanTitle(linkTitle.value);
+  if (!id || !title || !linkAuthorized.value) {
+    error.value = "Informe um vídeo válido, título e confirme a autorização.";
+    return;
+  }
+  await musicRequest(id, title);
 }
 let pendingReaction: {
   id: string;
@@ -437,6 +470,38 @@ onBeforeUnmount(() => {
                 Solicitar
               </button>
             </article>
+            <details class="library-guest-link">
+              <summary>Não encontrou? Sugerir vídeo por link</summary>
+              <form class="library-stack" @submit.prevent="suggestMusic">
+                <label class="field"
+                  >Título da música<input
+                    v-model="linkTitle"
+                    maxlength="180"
+                    required
+                /></label>
+                <label class="field"
+                  >URL ou ID do vídeo<input
+                    v-model="linkInput"
+                    maxlength="320"
+                    required
+                /></label>
+                <label class="check-field"
+                  ><input v-model="linkAuthorized" type="checkbox" required />
+                  Confirmo que tenho autorização para usar este conteúdo.</label
+                >
+                <p class="hint">
+                  O anfitrião deve conferir o vídeo e aprovar o pedido.
+                </p>
+                <button
+                  class="primary"
+                  :disabled="
+                    busy || room.requests.length >= 5 || !linkAuthorized
+                  "
+                >
+                  Enviar sugestão
+                </button>
+              </form>
+            </details>
           </section>
           <section v-else class="panel">
             <div class="panel-head">

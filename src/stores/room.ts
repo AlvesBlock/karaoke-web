@@ -38,6 +38,8 @@ export const useRoom = defineStore("room", () => {
   let timer: number | undefined;
   let running = false;
   let lastSync = "";
+  let desiredCatalog: Song[] | undefined;
+  let lastCatalogSync = "";
   let imported = new Set<string>();
   function readImported(id: string) {
     try {
@@ -165,38 +167,74 @@ export const useRoom = defineStore("room", () => {
         "O armazenamento local não está disponível. Não foi possível criar uma sala recuperável.";
       return false;
     }
+    desiredCatalog = roomCatalog(songs);
+    const initialCatalog = desiredCatalog;
+    const initialQueue = queueProjection(session.state.entries);
+    lastCatalogSync = JSON.stringify(initialCatalog);
+    lastSync = JSON.stringify(initialQueue);
     const ok = await action("create", {
       name,
-      catalog: roomCatalog(songs),
-      queue: queueProjection(session.state.entries),
+      catalog: initialCatalog,
+      queue: initialQueue,
     });
-    if (ok) {
+    if (ok) start();
+    else {
       lastSync = "";
-      start();
+      lastCatalogSync = "";
     }
     return ok;
   }
   async function sync(force = false, catalog?: Song[]) {
+    if (catalog !== undefined) desiredCatalog = roomCatalog(catalog);
     if (!auth.value || !room.value || room.value.closed || busy.value)
       return false;
     const queue = queueProjection(session.state.entries);
     const signature = JSON.stringify(queue);
-    if (!force && lastSync === signature && catalog === undefined) return true;
+    const nextCatalog = desiredCatalog;
+    const catalogSignature =
+      nextCatalog === undefined ? lastCatalogSync : JSON.stringify(nextCatalog);
+    const changedCatalog =
+      nextCatalog !== undefined && catalogSignature !== lastCatalogSync;
+    if (!force && lastSync === signature && !changedCatalog) return true;
     const ok = await action("sync", {
       queue,
-      ...(catalog !== undefined ? { catalog: roomCatalog(catalog) } : {}),
+      ...(changedCatalog ? { catalog: nextCatalog } : {}),
     });
-    if (ok) lastSync = signature;
+    if (ok) {
+      lastSync = signature;
+      if (changedCatalog) lastCatalogSync = catalogSignature;
+    }
     return ok;
+  }
+  let openingVote = false;
+  async function waitForIdle() {
+    const deadline = Date.now() + 16000;
+    while (busy.value && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 40));
+    return !busy.value;
   }
   async function openVote() {
     const entry = session.active;
-    if (!entry || busy.value) return false;
-    if (!(await sync(true))) return false;
-    return action("openVote", {
-      entryId: entry.id,
-      ballotId: crypto.randomUUID(),
-    });
+    const roomId = auth.value?.roomId;
+    if (!entry || !roomId || openingVote) return false;
+    openingVote = true;
+    const current = () => session.active?.id === entry.id &&
+      auth.value?.roomId === roomId && !room.value?.closed;
+    const isOpen = () => activeBallot.value?.status === "open";
+    try {
+      // A catalog/queue update may already be in flight when the next singer
+      // is selected. Never silently lose the automatic ballot in that case.
+      if (!(await waitForIdle()) || !current()) return false;
+      if (isOpen()) return true;
+      if (!(await sync(true)) || !(await waitForIdle()) || !current()) return false;
+      if (isOpen()) return true;
+      return await action("openVote", {
+        entryId: entry.id,
+        ballotId: crypto.randomUUID(),
+      });
+    } finally {
+      openingVote = false;
+    }
   }
   function closeVote() {
     const ballot = activeBallot.value;
@@ -220,6 +258,8 @@ export const useRoom = defineStore("room", () => {
     error.value = "";
     connection.value = "idle";
     lastSync = "";
+    lastCatalogSync = "";
+    desiredCatalog = undefined;
     imported.clear();
     persistCredentials(HOST_KEY, null);
   }

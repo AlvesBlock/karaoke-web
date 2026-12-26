@@ -11,6 +11,7 @@ export type SongRequest = {
   id: string;
   singer: string;
   song: Song;
+  suggested?: boolean;
   status: "pending" | "approved" | "rejected";
 };
 export type Ballot = {
