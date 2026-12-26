@@ -43,7 +43,7 @@ test("mobile: QR, aprovação, alternância, player do cantor silenciado, voto p
     await p.route("https://www.youtube.com/iframe_api", (route: any) =>
       route.fulfill({
         contentType: "application/javascript",
-        body: `window.YT={Player:class{constructor(el,o){this.el=el;this.o=o;this.pos=0;el.dataset.mobilePlayer="true";setTimeout(()=>o.events.onReady({target:this}),0);window.__end=()=>o.events.onStateChange({data:0,target:this});}cueVideoById(){}setVolume(n){this.el.dataset.volume=n}getCurrentTime(){return this.pos}getDuration(){return 180}seekTo(n){this.pos=n}playVideo(){this.o.events.onStateChange({data:1,target:this})}pauseVideo(){this.o.events.onStateChange({data:2,target:this})}stopVideo(){}destroy(){}}};window.onYouTubeIframeAPIReady();`,
+        body: `window.YT={Player:class{constructor(el,o){this.el=el;this.o=o;this.pos=0;el.dataset.mobilePlayer="true";setTimeout(()=>o.events.onReady({target:this}),0);window.__end=()=>o.events.onStateChange({data:0,target:this});}cueVideoById(){}setVolume(n){this.el.dataset.volume=n}getCurrentTime(){return this.pos}getDuration(){return 180}seekTo(n){this.pos=n}playVideo(){this.el.dataset.playing="true";this.o.events.onStateChange({data:1,target:this})}pauseVideo(){this.el.dataset.playing="false";this.o.events.onStateChange({data:2,target:this})}stopVideo(){}destroy(){}}};window.onYouTubeIframeAPIReady();`,
       }),
     );
   }
@@ -117,14 +117,49 @@ test("mobile: QR, aprovação, alternância, player do cantor silenciado, voto p
     );
     await page.getByRole("button", { name: "Preparar Cantora A" }).click();
     await expect(page.locator("[data-mobile-player]")).toBeVisible();
-    await page.getByRole("button", { name: "Reproduzir", exact: true }).click();
+    await page.getByRole("button", { name: "Caixa pronta" }).click();
     await expect(
-      a.getByRole("button", { name: "Acompanhar letra" }),
+      page.getByRole("button", { name: "Iniciar juntos" }),
+    ).toBeDisabled();
+    await expect(
+      a.getByRole("button", { name: "Acompanhar letra / estou pronto" }),
     ).toBeVisible({ timeout: 10000 });
-    await a.getByRole("button", { name: "Acompanhar letra" }).click();
+    await a
+      .getByRole("button", { name: "Acompanhar letra / estou pronto" })
+      .click();
     await expect(a.locator("[data-mobile-player]")).toHaveAttribute(
       "data-volume",
       "0",
+    );
+    await expect(
+      a.getByRole("button", { name: "Iniciar juntos" }),
+    ).toBeEnabled();
+    await a.getByRole("button", { name: "Iniciar juntos" }).click();
+    await expect(a.getByText(/Começando em/)).toBeVisible();
+    await expect(page.locator("[data-mobile-player]")).toHaveAttribute(
+      "data-playing",
+      "true",
+      { timeout: 10000 },
+    );
+    await expect(a.locator("[data-mobile-player]")).toHaveAttribute(
+      "data-playing",
+      "true",
+      { timeout: 10000 },
+    );
+    await a.getByRole("button", { name: "Pausar juntos" }).click();
+    await expect(page.locator("[data-mobile-player]")).toHaveAttribute(
+      "data-playing",
+      "false",
+    );
+    await expect(a.locator("[data-mobile-player]")).toHaveAttribute(
+      "data-playing",
+      "false",
+    );
+    await page.getByRole("button", { name: "Retomar juntos" }).click();
+    await expect(a.locator("[data-mobile-player]")).toHaveAttribute(
+      "data-playing",
+      "true",
+      { timeout: 10000 },
     );
     await expect(
       b.getByRole("heading", { name: "Avalie o cantor" }),
@@ -148,7 +183,7 @@ test("mobile: QR, aprovação, alternância, player do cantor silenciado, voto p
     await expect(a.locator(".mobile-live-score")).toContainText("99.5", {
       timeout: 10000,
     });
-    await page.getByRole("button", { name: "Encerrar música" }).click();
+    await a.getByRole("button", { name: "Encerrar música" }).click();
     await page.getByRole("button", { name: "Mostrar resultado agora" }).click();
     for (const p of [page, a, b]) {
       await expect(p.locator(".mobile-result")).toContainText("99.5", {
@@ -160,10 +195,16 @@ test("mobile: QR, aprovação, alternância, player do cantor silenciado, voto p
       page.getByRole("button", { name: "Preparar Cantor B" }),
     ).toBeVisible();
     const overflow = await a.evaluate(() => ({
-      width: document.documentElement.scrollWidth, viewport: innerWidth,
-      elements: Array.from(document.querySelectorAll("main *")).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,6).map(el=>el.className)
+      width: document.documentElement.scrollWidth,
+      viewport: innerWidth,
+      elements: Array.from(document.querySelectorAll("main *"))
+        .filter((el) => el.getBoundingClientRect().right > innerWidth + 1)
+        .slice(0, 6)
+        .map((el) => el.className),
     }));
-    expect(overflow.width, JSON.stringify(overflow)).toBeLessThanOrEqual(overflow.viewport);
+    expect(overflow.width, JSON.stringify(overflow)).toBeLessThanOrEqual(
+      overflow.viewport,
+    );
     await a.reload();
     await expect(a.locator(".mobile-result")).toContainText("99.5", {
       timeout: 10000,

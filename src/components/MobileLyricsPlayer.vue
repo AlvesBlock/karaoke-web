@@ -8,7 +8,10 @@ const props = defineProps<{
   clock: PlaybackClock;
   serverNow: number;
   online: boolean;
+  confirmed: boolean;
+  busy: boolean;
 }>();
+const emit = defineEmits<{ ready: [] }>();
 const mount = ref<HTMLElement | null>(null),
   ready = ref(false),
   started = ref(false),
@@ -31,11 +34,11 @@ function mute() {
   player?.setVolume(0);
 }
 function sync(force = false) {
-  if (!ready.value || !started.value || !player) return;
+  if (!ready.value || !player) return;
   const now = props.serverNow + (performance.now() - received);
   const stale = !props.online || now - props.clock.at > 8500;
   mute();
-  if (stale || !props.clock.playing) {
+  if (stale || !props.clock.playing || !started.value || !props.confirmed) {
     if (playing || requestedPlaying) {
       player.pauseVideo();
       requestedPlaying = false;
@@ -45,8 +48,9 @@ function sync(force = false) {
   const target = estimatedPosition(props.clock, now, offset.value);
   if (
     force ||
-    (Math.abs(player.getCurrentTime() - target) > 2.5 &&
-      performance.now() - lastSeek > 3500)
+    !requestedPlaying ||
+    (Math.abs(player.getCurrentTime() - target) > 1.25 &&
+      performance.now() - lastSeek > 1800)
   ) {
     player.seekTo(target, true);
     lastSeek = performance.now();
@@ -61,6 +65,7 @@ function activate() {
   started.value = true;
   error.value = "";
   requestedPlaying = false;
+  if (!props.confirmed) emit("ready");
   sync(true);
 }
 onMounted(async () => {
@@ -86,8 +91,19 @@ onMounted(async () => {
           ready.value = true;
         },
         onStateChange: (e) => {
+          const wasPlaying = playing;
           playing = e.data === 1;
-          if (playing) mute();
+          if (wasPlaying && e.data === 2) requestedPlaying = false;
+          if (playing) {
+            mute();
+            if (
+              !props.clock.playing ||
+              !props.online ||
+              !started.value ||
+              !props.confirmed
+            )
+              player?.pauseVideo();
+          }
           if (e.data === 0) requestedPlaying = false;
         },
         onError: () => {
@@ -101,7 +117,7 @@ onMounted(async () => {
         },
       },
     });
-    timer = window.setInterval(() => sync(), 800);
+    timer = window.setInterval(() => sync(), 400);
   } catch {
     error.value = "Player indisponível neste dispositivo.";
   }
@@ -128,12 +144,12 @@ onBeforeUnmount(() => {
     <div class="mobile-video"><div ref="mount"></div></div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <button
-      v-if="!started"
+      v-if="!started || !confirmed"
       class="primary"
-      :disabled="!ready"
+      :disabled="!ready || busy"
       @click="activate"
     >
-      <Play :size="18" /> Acompanhar letra
+      <Play :size="18" /> Acompanhar letra / estou pronto
     </button>
     <div v-else class="mobile-lyrics-control">
       <span><VolumeX :size="16" /> Áudio no anfitrião</span

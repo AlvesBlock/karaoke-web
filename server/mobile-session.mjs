@@ -204,6 +204,7 @@ function view(room, actor, now) {
           phase: a.phase,
           endAt: a.endAt,
           clock: a.clock,
+          transport: a.transport,
           ...summarize(a),
           myVote: a.votes[me.id] ?? null,
           remainingReactions: Math.max(
@@ -217,10 +218,23 @@ function view(room, actor, now) {
     ranking: ranked(room.results),
   };
 }
+const newTransport = () => ({
+  seq: 0,
+  mode: "preparing",
+  hostReady: false,
+  singerReady: false,
+  executeAt: null,
+  command: null,
+});
 function apply(room, body, actor, now) {
   let changed = false;
   if (room.active?.phase === "judging" && room.active.endAt <= now) {
     finalize(room, now);
+    changed = true;
+  }
+  if (room.active && !room.active.transport) {
+    room.active.transport = newTransport();
+    room.active.clock = { ...room.active.clock, playing: false, at: now };
     changed = true;
   }
   const action = body.action;
@@ -351,10 +365,72 @@ function apply(room, body, actor, now) {
         phase: "singing",
         endAt: null,
         clock: { position: 0, playing: false, at: now },
+        transport: newTransport(),
         votes: {},
         reactions: [],
       };
       rearrange(room);
+      return true;
+    }
+    case "ready":
+    case "transport": {
+      const a = active(),
+        t = a.transport;
+      assert(a.phase === "singing", 409, "Apresentação encerrada.");
+      assert(
+        me.id === "host" || me.id === a.memberId,
+        403,
+        "Controle exclusivo do anfitrião e do cantor.",
+      );
+      if (action === "ready") {
+        assert(typeof body.ready === "boolean", 400, "Prontidão inválida.");
+        const role = me.id === "host" ? "hostReady" : "singerReady";
+        if (t[role] === body.ready) return changed;
+        t[role] = body.ready;
+        if (a.memberId === "host") t.singerReady = t.hostReady;
+        if (!body.ready) {
+          t.seq++;
+          t.mode = "paused";
+          t.command = "pause";
+          t.executeAt = null;
+          a.clock = { ...a.clock, playing: false, at: now };
+        }
+        return true;
+      }
+      assert(
+        body.seq === t.seq,
+        409,
+        "Comando desatualizado. Tente novamente.",
+      );
+      const cmd = body.command;
+      assert(
+        ["play", "pause", "restart"].includes(cmd),
+        400,
+        "Comando inválido.",
+      );
+      if (cmd === "pause") {
+        if (!["countdown", "playing"].includes(t.mode)) return changed;
+        a.clock = { ...a.clock, playing: false, at: now };
+        t.mode = "paused";
+        t.executeAt = null;
+      } else {
+        assert(
+          t.hostReady && t.singerReady,
+          409,
+          "Aguarde os dois celulares ficarem prontos.",
+        );
+        assert(
+          cmd === "restart" || ["preparing", "paused"].includes(t.mode),
+          409,
+          "Reprodução já solicitada.",
+        );
+        if (cmd === "restart") a.clock.position = 0;
+        a.clock = { ...a.clock, playing: false, at: now };
+        t.mode = "countdown";
+        t.executeAt = now + 3000;
+      }
+      t.command = cmd;
+      t.seq++;
       return true;
     }
     case "clock": {
@@ -370,6 +446,19 @@ function apply(room, body, actor, now) {
         400,
         "Relógio inválido.",
       );
+      const t = a.transport;
+      // Old clients and delayed reports cannot override a newer command.
+      if (body.seq !== t.seq) return changed;
+      if (t.mode === "countdown") {
+        if (now < t.executeAt || !body.playing) return changed;
+        t.mode = "playing";
+      } else if (t.mode !== "playing") return changed;
+      if (!body.playing) {
+        t.mode = "paused";
+        t.command = "pause";
+        t.executeAt = null;
+        t.seq++;
+      }
       a.clock = { position: body.position, playing: body.playing, at: now };
       return true;
     }
@@ -436,8 +525,12 @@ function apply(room, body, actor, now) {
       return true;
     }
     case "end": {
-      host();
       const a = active();
+      assert(
+        me.id === "host" || me.id === a.memberId,
+        403,
+        "Ação exclusiva do anfitrião e do cantor.",
+      );
       if (a.phase === "judging") return changed;
       a.phase = "judging";
       a.endAt = now + 10000;

@@ -78,6 +78,8 @@ const room = shallowRef<MobileView | null>(null),
   limit = ref(30);
 const player = shallowRef<PlayerState>(idlePlayer()),
   stage = ref<HTMLElement | null>(null),
+  hostPlayer = ref<InstanceType<typeof StagePlayer> | null>(null),
+  locallyReady = ref(false),
   fullscreen = ref(false),
   receivedAt = ref(Date.now()),
   localNow = ref(Date.now());
@@ -123,6 +125,78 @@ const countdown = computed(() =>
       )
     : 0,
 );
+const transport = computed(() => active.value?.transport);
+const serverTime = computed(
+  () => (room.value?.serverNow ?? 0) + localNow.value - receivedAt.value,
+);
+const startCountdown = computed(() =>
+  Math.max(
+    0,
+    Math.ceil(((transport.value?.executeAt ?? 0) - serverTime.value) / 1000),
+  ),
+);
+const bothReady = computed(
+  () => !!transport.value?.hostReady && !!transport.value?.singerReady,
+);
+let appliedSeq = -1;
+function allowHostPlayback() {
+  const t = transport.value;
+  return (
+    !!t &&
+    locallyReady.value &&
+    online.value &&
+    Date.now() - receivedAt.value < 8500 &&
+    (t.mode === "playing" ||
+      (t.mode === "countdown" &&
+        startCountdown.value === 0 &&
+        appliedSeq === t.seq))
+  );
+}
+function driveHost() {
+  if (!host.value || active.value?.phase !== "singing" || !player.value.ready)
+    return;
+  const t = transport.value;
+  if (
+    !t ||
+    !locallyReady.value ||
+    !online.value ||
+    Date.now() - receivedAt.value >= 8500
+  ) {
+    if (player.value.playing) hostPlayer.value?.pause();
+    return;
+  }
+  if (
+    t.mode === "countdown" &&
+    startCountdown.value === 0 &&
+    appliedSeq !== t.seq
+  ) {
+    appliedSeq = t.seq;
+    hostPlayer.value?.seek(active.value.clock.position);
+    hostPlayer.value?.play();
+  }
+  if (!allowHostPlayback() && player.value.playing) hostPlayer.value?.pause();
+}
+function hostState(state: PlayerState) {
+  player.value = state;
+  if (state.playing && !allowHostPlayback()) hostPlayer.value?.pause();
+}
+async function markReady() {
+  if (!active.value || busy.value) return;
+  locallyReady.value = true;
+  if (!(await call("ready", { entryId: active.value.id, ready: true })))
+    locallyReady.value = false;
+}
+async function transportCommand(command: "play" | "pause" | "restart") {
+  if (!active.value || !transport.value) return;
+  await call("transport", {
+    entryId: active.value.id,
+    seq: transport.value.seq,
+    command,
+  });
+}
+function unlockHost() {
+  if (allowHostPlayback()) hostPlayer.value?.play();
+}
 const ownQueue = computed(
   () => room.value?.queue.filter((e) => e.memberId === me.value?.id) ?? [],
 );
@@ -180,6 +254,8 @@ watch(
     pendingReaction = null;
     player.value = idlePlayer();
     clockSent = 0;
+    appliedSeq = -1;
+    locallyReady.value = false;
     endingId = "";
     fullscreen.value = Boolean(
       active.value && active.value.memberId === me.value?.id && !host.value,
@@ -267,7 +343,9 @@ function schedule() {
         void poll();
       },
       room.value?.active
-        ? 1600
+        ? host.value || isSinger.value
+          ? 500
+          : 1600
         : room.value?.me.status === "pending"
           ? 2200
           : 4000,
@@ -285,7 +363,7 @@ async function poll() {
     )
       return;
     if (
-      hostMode &&
+      (host.value || isSinger.value) &&
       endingId &&
       active.value?.id === endingId &&
       active.value.phase === "singing"
@@ -294,10 +372,27 @@ async function poll() {
       return;
     }
     if (
+      active.value?.phase === "singing" &&
+      transport.value &&
+      (host.value || isSinger.value) &&
+      !locallyReady.value &&
+      (host.value ? transport.value.hostReady : transport.value.singerReady)
+    ) {
+      await call("ready", { entryId: active.value.id, ready: false }, true);
+      return;
+    }
+    if (
       hostMode &&
       active.value?.phase === "singing" &&
       player.value.ready &&
-      Date.now() - clockSent >= 1400
+      transport.value &&
+      locallyReady.value &&
+      (transport.value.mode === "playing" ||
+        (transport.value.mode === "countdown" &&
+          allowHostPlayback() &&
+          player.value.playing)) &&
+      (player.value.playing !== active.value.clock.playing ||
+        Date.now() - clockSent >= 1200)
     ) {
       const state = player.value,
         id = active.value.id;
@@ -306,6 +401,7 @@ async function poll() {
         "clock",
         {
           entryId: id,
+          seq: transport.value.seq,
           position: Math.max(0, state.elapsed),
           playing: state.playing,
         },
@@ -418,7 +514,8 @@ async function move(index: number, delta: number) {
   await call("reorder", { ids });
 }
 async function naturalEnd() {
-  if (!host.value || active.value?.phase !== "singing") return;
+  if ((!host.value && !isSinger.value) || active.value?.phase !== "singing")
+    return;
   endingId = active.value.id;
   if (!busy.value) {
     if (await call("end", { entryId: endingId }, true)) endingId = "";
@@ -474,7 +571,10 @@ onMounted(() => {
   if (lib) void lib.refresh();
   if (auth.value && saved) void call("get", {}, true);
   schedule();
-  localTimer = window.setInterval(() => (localNow.value = Date.now()), 500);
+  localTimer = window.setInterval(() => {
+    localNow.value = Date.now();
+    driveHost();
+  }, 150);
   document.addEventListener("fullscreenchange", exitFull);
 });
 onBeforeUnmount(() => {
@@ -490,7 +590,7 @@ onBeforeUnmount(() => {
     <header class="mobile-top">
       <a href="/" class="mobile-brand"
         ><span><Mic :size="21" /></span>
-        <div>Karaoke Star<small>Mobile · 2.7</small></div></a
+        <div>Karaoke Star<small>Mobile · 2.8</small></div></a
       ><span v-if="room" class="status-pill" :class="{ live: online }">{{
         online ? "Conectado" : "Reconectando"
       }}</span
@@ -575,9 +675,7 @@ onBeforeUnmount(() => {
           <h1>{{ room.name }}</h1>
           <p>
             {{ host ? "Anfitrião" : me?.name }} ·
-            {{
-              room.members.filter((m) => m.status === "approved").length
-            }}
+            {{ room.members.filter((m) => m.status === "approved").length }}
             participantes
           </p>
         </div>
@@ -615,8 +713,10 @@ onBeforeUnmount(() => {
               <StagePlayer
                 v-if="host"
                 :key="active.id"
+                ref="hostPlayer"
+                managed
                 :video-id="active.song.id"
-                @state="player = $event"
+                @state="hostState"
                 @ended="naturalEnd"
                 @failed="error = $event"
               />
@@ -627,15 +727,92 @@ onBeforeUnmount(() => {
                 :clock="active.clock"
                 :server-now="room.serverNow"
                 :online="online"
+                :confirmed="!!transport?.singerReady"
+                :busy="busy"
+                @ready="markReady"
               />
               <div v-else class="mobile-listening">
                 <Music2 :size="36" /><strong>Show ao vivo</strong>
                 <p>Ouça a caixa do anfitrião e avalie a apresentação.</p>
               </div>
-              <div v-if="host" class="mobile-row">
+              <div
+                v-if="transport"
+                class="mobile-sync panel"
+                aria-live="polite"
+              >
+                <strong v-if="transport.mode === 'countdown'">{{
+                  startCountdown > 0
+                    ? "Começando em " + startCountdown
+                    : "Aguardando áudio do anfitrião"
+                }}</strong>
+                <strong v-else-if="transport.mode === 'playing'"
+                  >Reprodução sincronizada</strong
+                >
+                <strong v-else-if="transport.mode === 'paused'"
+                  >Reprodução pausada</strong
+                >
+                <strong v-else>Preparando apresentação</strong>
+                <p>
+                  Caixa Bluetooth:
+                  {{ transport.hostReady ? "Pronta" : "Aguardando" }} · Cantor:
+                  {{ transport.singerReady ? "Pronto" : "Aguardando" }}
+                </p>
+                <div v-if="host || isSinger" class="mobile-row">
+                  <button
+                    v-if="host && (!locallyReady || !transport.hostReady)"
+                    class="primary"
+                    :disabled="busy || !player.ready"
+                    @click="markReady"
+                  >
+                    Caixa pronta
+                  </button>
+                  <button
+                    v-if="['preparing', 'paused'].includes(transport.mode)"
+                    class="primary"
+                    :disabled="busy || !bothReady || !locallyReady || !online"
+                    @click="transportCommand('play')"
+                  >
+                    {{
+                      transport.mode === "paused"
+                        ? "Retomar juntos"
+                        : "Iniciar juntos"
+                    }}
+                  </button>
+                  <button
+                    v-else
+                    class="secondary"
+                    :disabled="busy || !online"
+                    @click="transportCommand('pause')"
+                  >
+                    Pausar juntos
+                  </button>
+                  <button
+                    v-if="transport.mode !== 'preparing'"
+                    class="secondary"
+                    :disabled="busy || !bothReady || !online"
+                    @click="transportCommand('restart')"
+                  >
+                    Reiniciar juntos
+                  </button>
+                  <button
+                    v-if="
+                      host &&
+                      transport.mode === 'countdown' &&
+                      startCountdown === 0 &&
+                      !player.playing
+                    "
+                    class="primary"
+                    @click="unlockHost"
+                  >
+                    Liberar áudio neste celular
+                  </button>
+                </div>
+              </div>
+              <div v-if="host || isSinger" class="mobile-row">
                 <button class="primary" :disabled="busy" @click="naturalEnd">
                   Encerrar música</button
                 ><button
+                  v-if="host"
                   class="secondary"
                   :disabled="busy"
                   @click="call('skip', { entryId: active.id })"

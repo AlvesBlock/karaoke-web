@@ -166,9 +166,19 @@ describe("sessão mobile", () => {
       (await f.call(f.b, "clock", { entryId, position: 10, playing: true }))
         .status,
     ).toBe(403);
+    await f.call(f.host, "ready", { entryId, ready: true });
+    await f.call(f.a, "ready", { entryId, ready: true });
+    await f.call(f.a, "transport", { entryId, seq: 0, command: "play" });
+    f.advance(3000);
     expect(
-      (await f.call(f.host, "clock", { entryId, position: 10, playing: true }))
-        .body.active.clock.position,
+      (
+        await f.call(f.host, "clock", {
+          entryId,
+          seq: 1,
+          position: 10,
+          playing: true,
+        })
+      ).body.active.clock.position,
     ).toBe(10);
     expect((await f.call(f.host, "end", { entryId })).body.active.phase).toBe(
       "judging",
@@ -183,6 +193,71 @@ describe("sessão mobile", () => {
     });
     expect(r.body.ranking[0]).toMatchObject({ rank: 1, score: 85.6 });
     expect((await f.call(f.host, "get")).body.results).toHaveLength(1);
+  });
+  it("sincroniza pelo anfitrião, valida prontidão, rejeita terceiros e comandos antigos", async () => {
+    const f = fixture();
+    await f.create();
+    await f.approve(f.a, "Cantor");
+    await f.approve(f.b, "Público");
+    const entryId = (await f.choose(f.a)).body.queue[0].id;
+    const cmd = (who, seq, command) =>
+      f.call(who, "transport", { entryId, seq, command });
+    const clock = (seq, position, playing) =>
+      f.call(f.host, "clock", { entryId, seq, position, playing });
+    await f.call(f.host, "start", { entryId });
+    expect((await cmd(f.a, 0, "play")).status).toBe(409);
+    expect((await f.call(f.b, "ready", { entryId, ready: true })).status).toBe(
+      403,
+    );
+    expect((await cmd(f.b, 0, "play")).status).toBe(403);
+    await f.call(f.a, "ready", { entryId, ready: true });
+    await f.call(f.host, "ready", { entryId, ready: true });
+    let r = await cmd(f.a, 0, "play");
+    expect(r.body.active.transport).toMatchObject({
+      mode: "countdown",
+      executeAt: 103000,
+      seq: 1,
+    });
+    expect((await clock(1, 0, true)).body.active.clock.playing).toBe(false);
+    f.advance(3000);
+    expect((await clock(1, 0, false)).body.active.transport.mode).toBe(
+      "countdown",
+    );
+    expect((await clock(1, 2, true)).body.active.transport.mode).toBe(
+      "playing",
+    );
+    expect((await cmd(f.a, 1, "pause")).body.active.clock.playing).toBe(false);
+    expect((await clock(1, 3, true)).body.active.clock.playing).toBe(false);
+    expect((await cmd(f.a, 1, "play")).status).toBe(409);
+    r = await cmd(f.host, 2, "restart");
+    expect(r.body.active.clock.position).toBe(0);
+    f.advance(3000);
+    expect((await clock(3, 0, true)).body.active.clock.playing).toBe(true);
+    r = await f.call(f.a, "ready", { entryId, ready: false });
+    expect(r.body.active.transport).toMatchObject({
+      mode: "paused",
+      singerReady: false,
+      seq: 4,
+    });
+    expect((await f.call(f.b, "end", { entryId })).status).toBe(403);
+    expect((await f.call(f.a, "end", { entryId })).body.active.phase).toBe(
+      "judging",
+    );
+  });
+  it("anfitrião cantando usa um único player", async () => {
+    const f = fixture();
+    await f.create();
+    const entryId = (await f.choose(f.host)).body.queue[0].id;
+    await f.call(f.host, "start", { entryId });
+    const r = await f.call(f.host, "ready", { entryId, ready: true });
+    expect(r.body.active.transport).toMatchObject({
+      hostReady: true,
+      singerReady: true,
+    });
+    expect(
+      (await f.call(f.host, "transport", { entryId, seq: 0, command: "play" }))
+        .status,
+    ).toBe(200);
   });
   it("reação como fallback, participação transparente e empate", async () => {
     expect(summarize({ votes: {}, reactions: [] })).toMatchObject({

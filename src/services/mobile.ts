@@ -30,11 +30,20 @@ export type ScoreSummary = {
   liveScore: number | null;
 };
 export type PlaybackClock = { position: number; playing: boolean; at: number };
+export type Transport = {
+  seq: number;
+  mode: "preparing" | "countdown" | "playing" | "paused";
+  hostReady: boolean;
+  singerReady: boolean;
+  executeAt: number | null;
+  command: "play" | "pause" | "restart" | null;
+};
 export type Active = MobileEntry &
   ScoreSummary & {
     phase: "singing" | "judging";
     endAt: number | null;
     clock: PlaybackClock;
+    transport: Transport;
     myVote: Rating | null;
     remainingReactions: number;
     recent: { id: string; kind: ReactionKind }[];

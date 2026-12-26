@@ -4058,3 +4058,13 @@ footer {
 }
 
 @media(max-width:680px){.mobile-result-breakdown{grid-template-columns:repeat(3,minmax(0,1fr));}.mobile-result-breakdown span{overflow-wrap:anywhere;}.mobile-list>.mobile-row{flex-wrap:wrap;}}
+
+.mobile-sync {
+  display: grid;
+  gap: .55rem;
+  padding: .85rem;
+  border-color: rgba(170, 143, 255, .45);
+}
+.mobile-sync > strong { font-size: 1.1rem; }
+.mobile-sync > p { margin: 0; font-size: .85rem; }
+.mobile-sync .mobile-row { flex-wrap: wrap; }
