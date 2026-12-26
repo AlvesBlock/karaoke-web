@@ -2,6 +2,10 @@
 
 Painel de karaokê em português para organizar repertório, cantores e rodadas. A fundação usa Vue 3, TypeScript, Pinia, Vite e funções Netlify. O microfone convencional permanece conectado ao equipamento de som; o navegador pode monitorar uma entrada de áudio sem devolver a voz para a saída.
 
+## Evolução e Harness Engineering
+
+Consulte [documentação viva e roadmap](docs/README.md) e [Harness Engineering](docs/harness/README.md) antes de implementar novas features. O próximo item recomendado é MOB-01 (2.8.1), robustez de sincronização mobile.
+
 ## Desenvolvimento
 
 Requisitos: Node.js >= 22.12 e npm.
@@ -9,6 +13,7 @@ Requisitos: Node.js >= 22.12 e npm.
 ```sh
 npm ci
 npm run dev
+npm run harness:check
 npm run validate
 npx playwright install chromium --only-shell
 npm run test:e2e
