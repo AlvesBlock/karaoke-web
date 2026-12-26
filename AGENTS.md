@@ -8,3 +8,10 @@
 - Não baixar, extrair ou modificar áudio de vídeos. Testes utilizam mocks e mídia própria/autorizada.
 - Microfone convencional é o padrão; não ativar entrada, câmera ou retorno de áudio automaticamente.
 - Executar npm run validate e npm run test:e2e após mudanças. Documentar bloqueios, decisões e passos de homologação.
+
+## Harness de evolução
+
+- Para novas features, começar por [docs/README.md](docs/README.md), [mapa da arquitetura](docs/harness/arquitetura.md) e [backlog](docs/harness/backlog.json).
+- Usar especificação identificada, testes de aceite e registro de decisões em `docs/harness/`; atualizar docs e evidência junto com a mudança. Não avançar fases não solicitadas.
+- Executar `npm run harness:check`, `npm run validate` e `npm run test:e2e`. Manter fronteiras, exceções e limites do harness; não enfraquecer gates sem decisão explícita.
+- Confirmar aprovação de merge/deploy e distinguir validação automatizada de uso físico real. Ver [quality gates](docs/harness/quality-gates.md).

@@ -1,0 +1,78 @@
+{
+  "baseline": "2.8.0",
+  "features": [
+    {
+      "id": "MOB-01",
+      "release": "2.8.1",
+      "title": "Sincronização mobile resiliente",
+      "status": "ready",
+      "dependsOn": [],
+      "spec": "specs/MOB-01.md",
+      "priority": "P0"
+    },
+    {
+      "id": "SEC-01",
+      "release": "2.8.2",
+      "title": "Segurança, credenciais e retenção",
+      "status": "draft",
+      "dependsOn": ["MOB-01"],
+      "priority": "P0"
+    },
+    {
+      "id": "UX-01",
+      "release": "2.9",
+      "title": "Assistente de evento e UX móvel",
+      "status": "draft",
+      "dependsOn": ["MOB-01"],
+      "priority": "P1"
+    },
+    {
+      "id": "SCL-01",
+      "release": "2.9.x",
+      "title": "Carga, payload e observabilidade",
+      "status": "draft",
+      "dependsOn": ["MOB-01"],
+      "priority": "P1"
+    },
+    {
+      "id": "SES-01",
+      "release": "3.0",
+      "title": "Sessão unificada TV, Mobile e Estúdio",
+      "status": "draft",
+      "dependsOn": ["SEC-01", "UX-01", "SCL-01"],
+      "priority": "P1"
+    },
+    {
+      "id": "EVA-01",
+      "release": "3.1",
+      "title": "Avaliação e celebração por política",
+      "status": "draft",
+      "dependsOn": ["SES-01"],
+      "priority": "P1"
+    },
+    {
+      "id": "LIB-01",
+      "release": "3.2",
+      "title": "Biblioteca e histórico de evento",
+      "status": "draft",
+      "dependsOn": ["SES-01"],
+      "priority": "P2"
+    },
+    {
+      "id": "EVT-01",
+      "release": "3.3",
+      "title": "Operação profissional de eventos",
+      "status": "draft",
+      "dependsOn": ["SES-01", "EVA-01", "LIB-01"],
+      "priority": "P2"
+    },
+    {
+      "id": "NAT-01",
+      "release": "4.0",
+      "title": "Explorar integração nativa e mídia autorizada",
+      "status": "draft",
+      "dependsOn": ["EVT-01"],
+      "priority": "P3"
+    }
+  ]
+}
