@@ -81,8 +81,11 @@ import {
   type Song,
 } from "./domain/session";
 import { interactiveScore, PARTICIPATION_POINTS } from "./domain/experience";
-import { loadCatalog, type CatalogStatus } from "./services/catalog";
+import LibraryPanel from "./components/LibraryPanel.vue";
+import { useLibrary } from "./stores/library";
+import { fold } from "./domain/library";
 const session = useSession();
+const library = useLibrary();
 const control = useRoom();
 const identity = ref(readIdentity());
 const podium = ref<StageSnapshot["podium"]>(null);
@@ -235,18 +238,18 @@ const nav = [
   { id: "settings", label: "Configurações", icon: Settings },
 ] as const;
 const mobileNav = ref(false);
-const songs = ref<Song[]>([]),
-  catalogStatus = ref<CatalogStatus>("idle"),
-  catalogError = ref(""),
-  truncated = ref(false);
-const query = ref("");
-const filteredSongs = computed(() =>
-  songs.value.filter((s) =>
-    s.title
-      .toLocaleLowerCase("pt-BR")
-      .includes(query.value.trim().toLocaleLowerCase("pt-BR")),
-  ),
-);
+const songs = computed(() => library.songs);
+const sharedSongs = computed(() => library.roomSongs);
+const queueQuery = ref("");
+const queueSongs = computed(() => {
+  const result = songs.value
+    .filter((s) => fold(s.title).includes(fold(queueQuery.value)))
+    .slice(0, 200);
+  const selected = songs.value.find((s) => s.id === choice.value);
+  if (selected && !result.some((s) => s.id === selected.id))
+    result.unshift(selected);
+  return result;
+});
 const notice = ref("");
 const modal = ref<"entry" | "finish" | "archive" | null>(null);
 const localPlayer = ref<PlayerState>(idlePlayer());
@@ -368,7 +371,7 @@ async function enableTvVoting() {
       if (
         !(await control.create(
           identity.value.name || "Karaoke Star",
-          songs.value,
+          sharedSongs.value,
         ))
       )
         return;
@@ -406,7 +409,12 @@ function showResult(entry: Entry) {
     position,
     ranking: board.standings
       .slice(0, 3)
-      .map(({ singer, score, position, source }) => ({ singer, score, position, source })),
+      .map(({ singer, score, position, source }) => ({
+        singer,
+        score,
+        position,
+        source,
+      })),
     components,
   };
   podium.value = null;
@@ -447,31 +455,33 @@ const useAudience = ref(false),
   discardOpenVote = ref(false);
 const dialog = ref<HTMLDialogElement | null>(null);
 let returnFocus: HTMLElement | null = null;
-let requestId = 0;
-async function refreshCatalog() {
-  const request = ++requestId;
-  catalogStatus.value = "loading";
-  catalogError.value = "";
-  try {
-    const result = await loadCatalog();
-    if (request !== requestId) return;
-    songs.value = result.songs;
-    truncated.value = result.truncated;
-    catalogStatus.value = "ready";
-    if (control.room && !control.room.closed)
-      void control.sync(true, songs.value);
-  } catch (err) {
-    if (request !== requestId) return;
-    catalogStatus.value = "error";
-    catalogError.value =
-      err instanceof Error ? err.message : "Falha no catálogo.";
-  }
+let libraryTimer: number | undefined;
+function refreshVisibleLibrary() {
+  if (!document.hidden) void library.refresh();
 }
 onMounted(() => {
-  void refreshCatalog();
+  void library.refresh();
   control.start();
+  libraryTimer = window.setInterval(refreshVisibleLibrary, 300000);
+  document.addEventListener("visibilitychange", refreshVisibleLibrary);
 });
-onBeforeUnmount(() => control.stop());
+onBeforeUnmount(() => {
+  clearInterval(libraryTimer);
+  document.removeEventListener("visibilitychange", refreshVisibleLibrary);
+  control.stop();
+});
+watch(
+  [
+    () => library.ready,
+    () => JSON.stringify(sharedSongs.value),
+    () => control.room?.id,
+  ],
+  () => {
+    if (library.ready && control.room && !control.room.closed)
+      void control.sync(false, sharedSongs.value);
+  },
+  { flush: "post" },
+);
 watch(
   () => JSON.stringify(queueProjection(session.state.entries)),
   () => {
@@ -506,6 +516,7 @@ function closeModal() {
   returnFocus?.focus();
 }
 function queueModal(song?: Song, entry?: Entry) {
+  queueQuery.value = "";
   editing.value = entry?.id ?? null;
   singer.value = entry?.singer ?? "";
   choice.value = song?.id ?? entry?.song?.id ?? "";
@@ -711,8 +722,16 @@ async function finish(skip = false) {
   // Smart TV always celebrates a concluded performance. Only if no evaluation
   // supplied a score, assign transparent participation points (not vocal marks).
   if (!skip && tvEnabled.value && score === null) {
-    if (ambientSnapshot.value && !discardOpenVote.value && interactiveEligible.value) {
-      const result = interactiveScore({ audience: null, ambient: ambientSnapshot.value.score, reactions: null });
+    if (
+      ambientSnapshot.value &&
+      !discardOpenVote.value &&
+      interactiveEligible.value
+    ) {
+      const result = interactiveScore({
+        audience: null,
+        ambient: ambientSnapshot.value.score,
+        reactions: null,
+      });
       if (result) {
         score = result.score;
         evaluation = { source: "interactive", result };
@@ -1083,7 +1102,15 @@ const date = (iso: string) =>
               >
                 <div>
                   <strong>{{ r.singer }}</strong
-                  ><span>{{ r.song.title }}</span>
+                  ><span>{{ r.song.title }}</span
+                  ><a
+                    v-if="r.suggested"
+                    :href="'https://www.youtube.com/watch?v=' + r.song.id"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="plain"
+                    >Link sugerido · conferir antes de aprovar</a
+                  >
                 </div>
                 <div class="room-actions">
                   <button
@@ -1224,9 +1251,7 @@ const date = (iso: string) =>
                     ><span v-else>Abra a votação para os participantes.</span>
                     <span v-if="control.activeBallot?.reactions?.count"
                       >{{ control.activeBallot.reactions.count }} reações ·
-                      {{
-                        control.activeBallot.reactions.participants
-                      }}
+                      {{ control.activeBallot.reactions.participants }}
                       participantes</span
                     >
                   </div>
@@ -1399,85 +1424,16 @@ const date = (iso: string) =>
           </div>
         </template>
         <template v-else-if="page === 'room'"
-          ><RoomHost :songs="songs"
+          ><RoomHost :songs="sharedSongs"
         /></template>
         <template v-else-if="page === 'catalog'">
-          <section class="panel catalog-panel">
-            <div class="catalog-toolbar">
-              <label class="search"
-                ><Search :size="19" /><input
-                  v-model="query"
-                  placeholder="Buscar música ou artista"
-                  aria-label="Buscar no repertório" /></label
-              ><button
-                class="secondary"
-                @click="refreshCatalog"
-                :disabled="catalogStatus === 'loading'"
-              >
-                <RefreshCw
-                  :size="17"
-                  :class="{ spin: catalogStatus === 'loading' }"
-                />
-                Atualizar</button
-              ><button
-                class="primary"
-                @click="
-                  queueModal();
-                  choice = 'manual';
-                "
-              >
-                <Plus :size="18" /> Vídeo autorizado
-              </button>
-            </div>
-            <p v-if="truncated" class="hint">
-              O catálogo foi limitado a 500 resultados nesta consulta.
-            </p>
-            <div v-if="catalogStatus === 'loading'" class="empty">
-              <Disc3 :size="40" class="spin" />
-              <p>Carregando repertório…</p>
-            </div>
-            <div v-else-if="catalogStatus === 'error'" class="empty">
-              <Music2 :size="40" />
-              <h3>Repertório indisponível</h3>
-              <p>{{ catalogError }}</p>
-              <button
-                class="secondary"
-                @click="
-                  queueModal();
-                  choice = 'manual';
-                "
-              >
-                Adicionar vídeo autorizado
-              </button>
-            </div>
-            <div v-else-if="!filteredSongs.length" class="empty">
-              <Search :size="40" />
-              <h3>Nenhum resultado</h3>
-              <p>Altere a busca ou adicione um vídeo autorizado.</p>
-            </div>
-            <div v-else class="song-grid">
-              <article
-                v-for="song in filteredSongs"
-                :key="song.id"
-                class="song-card"
-              >
-                <div class="song-image">
-                  <img
-                    v-if="song.thumbnail"
-                    :src="song.thumbnail"
-                    alt=""
-                    loading="lazy"
-                  /><Music2 v-else :size="35" />
-                </div>
-                <div class="song-details">
-                  <strong>{{ song.title }}</strong
-                  ><button class="secondary full" @click="queueModal(song)">
-                    <Plus :size="17" /> Adicionar à fila
-                  </button>
-                </div>
-              </article>
-            </div>
-          </section>
+          <LibraryPanel
+            @queue="queueModal"
+            @manual="
+              queueModal();
+              choice = 'manual';
+            "
+          />
         </template>
         <template v-else-if="page === 'arena'">
           <ArenaPanel
@@ -1666,7 +1622,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.5.2
+        Karaoke Star · Studio 2.6
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
@@ -1720,10 +1676,15 @@ const date = (iso: string) =>
             placeholder="Ex.: Carlos"
             autofocus
         /></label>
+        <label v-if="songs.length > 200" class="field"
+          >Filtrar músicas<input
+            v-model="queueQuery"
+            placeholder="Buscar no repertório"
+        /></label>
         <label class="field"
           >Música<select v-model="choice" aria-label="Música">
             <option value="">Definir depois</option>
-            <option v-for="s in songs" :key="s.id" :value="s.id">
+            <option v-for="s in queueSongs" :key="s.id" :value="s.id">
               {{ s.title }}
             </option>
             <option value="manual">Adicionar vídeo autorizado</option>
@@ -1784,7 +1745,8 @@ const date = (iso: string) =>
           <p class="hint">
             Público 55% · ambiente 35% · reações 10%. Os pesos são
             redistribuídos entre as entradas válidas. Sem avaliação válida, são
-            atribuídos {{ PARTICIPATION_POINTS }} pontos de participação (não afinação). Concluir apura e encerra a votação.
+            atribuídos {{ PARTICIPATION_POINTS }} pontos de participação (não
+            afinação). Concluir apura e encerra a votação.
           </p>
           <p v-if="ambientSnapshot">
             Estimativa acústica auxiliar: {{ ambientSnapshot.score }} pts
@@ -1894,7 +1856,11 @@ const date = (iso: string) =>
             max="100"
             step="0.1"
             v-model="scoreInput"
-            :placeholder="tvEnabled ? PARTICIPATION_POINTS + ' pts se não houver avaliação' : 'Sem nota'"
+            :placeholder="
+              tvEnabled
+                ? PARTICIPATION_POINTS + ' pts se não houver avaliação'
+                : 'Sem nota'
+            "
             @input="
               if (scoreInput !== '') {
                 stopAuto();
@@ -1905,7 +1871,11 @@ const date = (iso: string) =>
         /></label>
         <p class="hint">
           As modalidades de nota são identificadas separadamente.
-          {{ tvEnabled ? "Sem avaliação válida, a TV atribui pontos recreativos de participação, fora da classificação competitiva." : "Sem avaliação, o resultado local permanece sem nota." }}
+          {{
+            tvEnabled
+              ? "Sem avaliação válida, a TV atribui pontos recreativos de participação, fora da classificação competitiva."
+              : "Sem avaliação, o resultado local permanece sem nota."
+          }}
         </p>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <div class="dialog-actions">

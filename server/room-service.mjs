@@ -204,7 +204,7 @@ function apply(room, body, actor, now) {
     return { role, changed: true };
   }
   openRoom(room);
-  if (action === "request") {
+  if (action === "request" || action === "requestLink") {
     requireGuest(role);
     if (!uuid.test(body.requestId ?? "")) fail(400, "Pedido inválido.");
     const existing = room.requests.find((r) => r.id === body.requestId);
@@ -213,7 +213,21 @@ function apply(room, body, actor, now) {
         return { role, changed: false };
       fail(409, "Identificador de pedido já utilizado.");
     }
-    const song = room.catalog.find((s) => s.id === body.songId);
+    const suggested = action === "requestLink";
+    if (
+      suggested &&
+      (typeof body.songId !== "string" ||
+        !videoPattern.test(body.songId) ||
+        !clean(body.title, 180) ||
+        body.authorized !== true)
+    )
+      fail(
+        400,
+        "Informe um vídeo válido, título e confirmação de autorização.",
+      );
+    const song =
+      room.catalog.find((s) => s.id === body.songId) ??
+      (suggested ? { id: body.songId, title: clean(body.title, 180) } : null);
     if (!song) fail(400, "Música não disponível no repertório da sala.");
     const mine = room.requests.filter((r) => r.guest === actor);
     if (
@@ -228,6 +242,7 @@ function apply(room, body, actor, now) {
       guest: actor,
       singer: room.guests[actor].name,
       song,
+      ...(suggested ? { suggested: true } : {}),
       status: "pending",
     });
   } else if (action === "decide") {

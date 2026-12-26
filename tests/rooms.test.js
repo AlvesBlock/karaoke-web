@@ -94,6 +94,40 @@ describe("salas e pedidos", () => {
         .status,
     ).toBe(409);
   });
+  it("aceita sugestões autorizadas somente como pedidos moderados", async () => {
+    const f = fixture();
+    await f.create();
+    await f.call(f.a, "join", { name: "A" });
+    const params = {
+      requestId: randomUUID(),
+      songId: "fakeVideo14",
+      title: "Faixa sugerida",
+      authorized: true,
+    };
+    expect(
+      (await f.call(f.a, "requestLink", { ...params, authorized: false }))
+        .status,
+    ).toBe(400);
+    expect((await f.call(f.a, "requestLink", params)).status).toBe(200);
+    expect(
+      (await f.call(f.a, "requestLink", params)).body.requests,
+    ).toHaveLength(1);
+    const room = (await f.call(f.host, "get")).body;
+    expect(room.requests[0]).toMatchObject({
+      suggested: true,
+      status: "pending",
+      song: { id: "fakeVideo14", title: "Faixa sugerida" },
+    });
+    expect(room.catalog).toEqual([song]);
+    expect(
+      (
+        await f.call(f.host, "decide", {
+          requestId: params.requestId,
+          decision: "approved",
+        })
+      ).body.requests[0].status,
+    ).toBe("approved");
+  });
   it("não perde inscrições simultâneas, rejeita origem externa e encerra/expira o acesso", async () => {
     const f = fixture();
     await f.create();

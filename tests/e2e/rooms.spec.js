@@ -75,6 +75,25 @@ test("host e convidados independentes: QR, pedido moderado, voto e histórico", 
     const singer = await guest("Cantor Teste"),
       audience = await guest("Ouvinte Teste");
     await singer.getByRole("button", { name: "Músicas", exact: true }).click();
+    await singer.getByText("Não encontrou? Sugerir vídeo por link").click();
+    await singer.getByLabel("Título da música").fill("Faixa sugerida");
+    await singer.getByLabel("URL ou ID do vídeo").fill("fakeVideo14");
+    await singer
+      .getByRole("checkbox", { name: /Confirmo que tenho autorização/ })
+      .check();
+    await singer.getByRole("button", { name: "Enviar sugestão" }).click();
+    await expect(
+      singer.getByText("Faixa sugerida", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Atualizar pedidos" }).click();
+    const suggestion = page
+      .locator(".request-row")
+      .filter({ hasText: "Faixa sugerida" });
+    await expect(
+      suggestion.getByText("Link sugerido · conferir antes de aprovar"),
+    ).toBeVisible();
+    await suggestion.getByRole("button", { name: "Recusar" }).click();
+    await singer.getByRole("button", { name: "Músicas", exact: true }).click();
     await singer
       .getByRole("button", { name: "Solicitar", exact: true })
       .click();

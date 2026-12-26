@@ -254,7 +254,15 @@ async function close() {
           >
             <div>
               <strong>{{ r.singer }}</strong
-              ><span>{{ r.song.title }}</span>
+              ><span>{{ r.song.title }}</span
+              ><a
+                v-if="r.suggested"
+                :href="'https://www.youtube.com/watch?v=' + r.song.id"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="plain"
+                >Link sugerido · conferir antes de aprovar</a
+              >
             </div>
             <div
               v-if="r.status === 'pending' && !control.room.closed"
