@@ -1,4 +1,4 @@
-# Karaoke Star — Studio 2.6
+# Karaoke Star — Studio 2.7
 
 Painel de karaokê em português para organizar repertório, cantores e rodadas. A fundação usa Vue 3, TypeScript, Pinia, Vite e funções Netlify. O microfone convencional permanece conectado ao equipamento de som; o navegador pode monitorar uma entrada de áudio sem devolver a voz para a saída.
 
@@ -28,6 +28,8 @@ Configure no ambiente de runtime das funções:
 Por solicitação do proprietário, a publicação de homologação mantém temporariamente a chave e a playlist públicas originais no index.html. A função Netlify continua sendo preferida; quando não configurada, o frontend consulta apenas metadados pela configuração pública anterior (inclusive fontes adicionais e busca explícita). A chave permanece exposta até a rotação. Depois de homologar: rotacione/revogue a chave no Google Cloud, configure as variáveis da função, remova as duas meta tags de compatibilidade do index.html e a alternativa legada de src/services/catalog.ts, e retire www.googleapis.com do connect-src do CSP. Nenhuma credencial foi rotacionada ou alterada nas contas externas.
 
 ## Funcionalidades
+
+- Modo mobile 2.7: anfitrião com caixa Bluetooth, aprovação de participantes via QR Code, fila alternada, avaliação em cinco critérios, vídeo silencioso sincronizado aproximadamente no celular do cantor e ranking compartilhado. Consulte [modo mobile](docs/fase-8-mobile.md).
 
 - Estúdio responsivo em PT-BR, fila editável e reordenável, catálogo pesquisável, player oficial e histórico local.
 - Uma apresentação ativa por vez; quem não tem música pode entrar na fila e escolher depois.

@@ -489,6 +489,15 @@ watch(
   },
   { flush: "post" },
 );
+function openMobile() {
+  if (session.active || stageEnabled.value) {
+    notice.value =
+      "Encerre a apresentação e desconecte o telão antes de iniciar o modo mobile.";
+    mobileNav.value = false;
+    return;
+  }
+  location.assign("/?mobile=host");
+}
 function navigate(target: typeof page.value) {
   if (session.active && target !== "studio") {
     notice.value =
@@ -842,6 +851,10 @@ const date = (iso: string) =>
             :size="15"
             class="nav-chevron"
           />
+        </button>
+        <button @click="openMobile">
+          <Radio :size="19" /> Modo mobile
+          <ChevronRight :size="15" class="nav-chevron" />
         </button>
       </nav>
       <div class="sidebar-bottom">
@@ -1622,7 +1635,7 @@ const date = (iso: string) =>
         </template>
       </div>
       <footer>
-        Karaoke Star · Studio 2.6
+        Karaoke Star · Studio 2.7
         <span>{{
           control.room && !control.room.closed
             ? "Sala interativa"
