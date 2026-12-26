@@ -17,6 +17,7 @@ const props = defineProps<{
   command?: PlayerCommand | null;
   display?: boolean;
   theater?: boolean;
+  managed?: boolean;
 }>();
 const emit = defineEmits<{
   ended: [];
@@ -119,6 +120,10 @@ function restart() {
   player?.seekTo(0, true);
   player?.playVideo();
 }
+function seek(position: number) {
+  player?.seekTo(position, true);
+}
+defineExpose({ play, pause, seek });
 async function fullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -213,6 +218,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="!theater" class="play-controls">
       <button
+        v-if="!managed"
         class="primary"
         :disabled="!ready"
         @click="playing ? pause() : play()"
@@ -222,6 +228,7 @@ onBeforeUnmount(() => {
         }}
       </button>
       <button
+        v-if="!managed"
         class="icon-btn"
         title="Parar"
         aria-label="Parar"
@@ -231,6 +238,7 @@ onBeforeUnmount(() => {
         <Square :size="18" />
       </button>
       <button
+        v-if="!managed"
         class="icon-btn"
         title="Reiniciar"
         aria-label="Reiniciar"
