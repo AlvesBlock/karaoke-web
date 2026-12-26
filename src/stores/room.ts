@@ -38,6 +38,7 @@ export const useRoom = defineStore("room", () => {
   let timer: number | undefined;
   let running = false;
   let lastSync = "";
+  let openingVote = false;
   let desiredCatalog: Song[] | undefined;
   let lastCatalogSync = "";
   let imported = new Set<string>();
@@ -184,8 +185,9 @@ export const useRoom = defineStore("room", () => {
     }
     return ok;
   }
-  async function sync(force = false, catalog?: Song[]) {
+  async function sync(force = false, catalog?: Song[], forVote = false) {
     if (catalog !== undefined) desiredCatalog = roomCatalog(catalog);
+    if (openingVote && !forVote) return false;
     if (!auth.value || !room.value || room.value.closed || busy.value)
       return false;
     const queue = queueProjection(session.state.entries);
@@ -206,7 +208,6 @@ export const useRoom = defineStore("room", () => {
     }
     return ok;
   }
-  let openingVote = false;
   async function waitForIdle() {
     const deadline = Date.now() + 16000;
     while (busy.value && Date.now() < deadline)
@@ -226,7 +227,7 @@ export const useRoom = defineStore("room", () => {
       // is selected. Never silently lose the automatic ballot in that case.
       if (!(await waitForIdle()) || !current()) return false;
       if (isOpen()) return true;
-      if (!(await sync(true)) || !(await waitForIdle()) || !current()) return false;
+      if (!(await sync(true, undefined, true)) || !(await waitForIdle()) || !current()) return false;
       if (isOpen()) return true;
       return await action("openVote", {
         entryId: entry.id,
