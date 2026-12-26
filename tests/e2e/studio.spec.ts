@@ -132,7 +132,8 @@ test("repertório legado funciona quando a função não está configurada", asy
       },
     }),
   );
-  await page.evaluate(() => localStorage.removeItem("karaoke-star:library:v1"));
+  // Reset before the new document initializes, avoiding a race with the first sync.
+  await page.addInitScript(() => localStorage.removeItem("karaoke-star:library:v1"));
   await page.reload();
   await page.getByRole("button", { name: "Repertório", exact: true }).click();
   await expect(
